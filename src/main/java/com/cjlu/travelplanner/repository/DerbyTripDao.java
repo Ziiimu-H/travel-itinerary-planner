@@ -1,6 +1,9 @@
 package com.cjlu.travelplanner.repository;
 
+import com.cjlu.travelplanner.model.Activity;
+import com.cjlu.travelplanner.model.ActivityType;
 import com.cjlu.travelplanner.model.Trip;
+import com.cjlu.travelplanner.service.ActivityFactory;
 
 import java.io.IOException;
 import java.math.RoundingMode;
@@ -13,6 +16,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -28,7 +32,21 @@ public final class DerbyTripDao implements TripDao {
                 CONSTRAINT valid_trip_dates CHECK (end_date >= start_date)
             )
             """;
+    private static final String CREATE_ACTIVITIES = """
+            CREATE TABLE trip_activities (
+                activity_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                trip_id VARCHAR(36) NOT NULL REFERENCES trips (trip_id),
+                activity_date DATE NOT NULL,
+                activity_type VARCHAR(20) NOT NULL,
+                title VARCHAR(200) NOT NULL,
+                start_time VARCHAR(18) NOT NULL,
+                end_time VARCHAR(18) NOT NULL,
+                cost DECIMAL(19, 2) NOT NULL CHECK (cost >= 0),
+                details CLOB NOT NULL
+            )
+            """;
     private final String url;
+    private final ActivityFactory activityFactory = new ActivityFactory();
 
     public DerbyTripDao(Path database) throws IOException {
         Path databasePath = database.toAbsolutePath().normalize();
@@ -40,21 +58,39 @@ public final class DerbyTripDao implements TripDao {
     @Override
     public List<Trip> findAll() throws IOException {
         String sql = """
-                SELECT trip_id, destination, start_date, end_date, budget
-                FROM trips
-                ORDER BY start_date, destination, trip_id
+                SELECT t.trip_id, t.destination, t.start_date, t.end_date, t.budget,
+                       a.activity_date, a.activity_type, a.title, a.start_time, a.end_time, a.cost, a.details
+                FROM trips t
+                LEFT JOIN trip_activities a ON t.trip_id = a.trip_id
+                ORDER BY t.start_date, t.destination, t.trip_id, a.activity_date, a.start_time, a.activity_id
                 """;
         try (Connection connection = DriverManager.getConnection(url);
              PreparedStatement statement = connection.prepareStatement(sql);
              ResultSet rows = statement.executeQuery()) {
             List<Trip> trips = new ArrayList<>();
+            Trip trip = null;
             while (rows.next()) {
-                trips.add(Trip.restore(
-                        rows.getString("trip_id"),
-                        rows.getString("destination"),
-                        LocalDate.parse(rows.getString("start_date")),
-                        LocalDate.parse(rows.getString("end_date")),
-                        rows.getBigDecimal("budget")));
+                String id = rows.getString("trip_id");
+                if (trip == null || !id.equals(trip.getId())) {
+                    trip = Trip.restore(
+                            id,
+                            rows.getString("destination"),
+                            LocalDate.parse(rows.getString("start_date")),
+                            LocalDate.parse(rows.getString("end_date")),
+                            rows.getBigDecimal("budget"));
+                    trips.add(trip);
+                }
+                String activityType = rows.getString("activity_type");
+                if (activityType != null) {
+                    Activity activity = activityFactory.create(
+                            ActivityType.valueOf(activityType),
+                            rows.getString("title"),
+                            LocalTime.parse(rows.getString("start_time")),
+                            LocalTime.parse(rows.getString("end_time")),
+                            rows.getBigDecimal("cost"),
+                            rows.getString("details"));
+                    trip.addActivity(LocalDate.parse(rows.getString("activity_date")), activity);
+                }
             }
             return trips;
         } catch (SQLException e) {
@@ -82,18 +118,47 @@ public final class DerbyTripDao implements TripDao {
         }
     }
 
+    @Override
+    public void insertActivity(String tripId, LocalDate date, Activity activity) throws IOException {
+        String sql = """
+                INSERT INTO trip_activities
+                    (trip_id, activity_date, activity_type, title, start_time, end_time, cost, details)
+                VALUES (?, CAST(? AS DATE), ?, ?, ?, ?, ?, ?)
+                """;
+        try (Connection connection = DriverManager.getConnection(url);
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, tripId);
+            statement.setString(2, date.toString());
+            statement.setString(3, activity.getType().name());
+            statement.setString(4, activity.getTitle());
+            // ISO text preserves fractional seconds and sorts in chronological order.
+            statement.setString(5, activity.getStartTime().toString());
+            statement.setString(6, activity.getEndTime().toString());
+            statement.setBigDecimal(7, activity.getCost().setScale(2, RoundingMode.UNNECESSARY));
+            statement.setString(8, activity.getDetails());
+            statement.executeUpdate();
+        } catch (SQLException e) {
+            throw new IOException("Could not save the activity to Derby", e);
+        }
+    }
+
     private void initialize() throws IOException {
         try (Connection connection = DriverManager.getConnection(url + ";create=true");
              Statement statement = connection.createStatement()) {
-            try {
-                statement.executeUpdate(CREATE_TRIPS);
-            } catch (SQLException e) {
-                if (!TABLE_ALREADY_EXISTS.equals(e.getSQLState())) {
-                    throw e;
-                }
-            }
+            createTable(statement, CREATE_TRIPS);
+            createTable(statement, CREATE_ACTIVITIES);
         } catch (SQLException e) {
             throw new IOException("Could not initialize the Derby database", e);
+        }
+    }
+
+    private static void createTable(Statement statement, String sql) throws SQLException {
+        try {
+            statement.executeUpdate(sql);
+        } catch (SQLException e) {
+            if (!TABLE_ALREADY_EXISTS.equals(e.getSQLState())) {
+                throw e;
+            }
         }
     }
 }

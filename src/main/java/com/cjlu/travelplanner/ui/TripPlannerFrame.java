@@ -44,18 +44,22 @@ public final class TripPlannerFrame extends JFrame {
     private final JPanel detailArea = new JPanel(cards);
     private final JLabel destination = label("", new Font("Georgia", Font.PLAIN, 38), INK);
     private final JLabel dates = label("", new Font(Font.SANS_SERIF, Font.PLAIN, 16), MUTED);
-    private final JLabel budget = label("", new Font(Font.SANS_SERIF, Font.BOLD, 25), INK);
+    private final JLabel budget = label("", new Font(Font.SANS_SERIF, Font.BOLD, 22), INK);
+    private final JLabel planned = label("", new Font(Font.SANS_SERIF, Font.BOLD, 22), INK);
+    private final JLabel remaining = label("", new Font(Font.SANS_SERIF, Font.BOLD, 22), INK);
+    private final TripActivitiesPanel activities;
 
     public TripPlannerFrame(TripCatalogService service, List<Trip> savedTrips) {
         super("Travel Itinerary Planner");
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        setMinimumSize(new Dimension(740, 460));
-        setSize(930, 570);
+        setMinimumSize(new Dimension(800, 490));
+        setSize(960, 620);
         setLocationRelativeTo(null);
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(PAPER);
         root.add(createTripList(service), BorderLayout.WEST);
+        activities = new TripActivitiesPanel(() -> openActivityForm(service));
         root.add(createDetails(), BorderLayout.CENTER);
         setContentPane(root);
 
@@ -113,7 +117,7 @@ public final class TripPlannerFrame extends JFrame {
         empty.add(hint, BorderLayout.CENTER);
         detailArea.add(empty, "empty");
 
-        JPanel detail = new JPanel(new BorderLayout(0, 30));
+        JPanel detail = new JPanel(new BorderLayout(0, 23));
         detail.setOpaque(false);
         JPanel heading = new JPanel(new BorderLayout(0, 10));
         heading.setOpaque(false);
@@ -121,19 +125,39 @@ public final class TripPlannerFrame extends JFrame {
         heading.add(dates, BorderLayout.CENTER);
         detail.add(heading, BorderLayout.NORTH);
 
-        JPanel body = new JPanel(new BorderLayout());
+        JPanel body = new JPanel(new BorderLayout(0, 20));
         body.setOpaque(false);
-        JPanel summary = new JPanel(new GridLayout(0, 1, 0, 8));
+        JPanel summary = new JPanel(new GridLayout(1, 3, 12, 0));
         summary.setBackground(Color.WHITE);
         summary.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(2, 0, 0, 0, SELECTED),
                 BorderFactory.createEmptyBorder(18, 21, 18, 21)));
-        summary.add(label("Trip budget", new Font(Font.SANS_SERIF, Font.PLAIN, 15), MUTED));
-        summary.add(budget);
+        summary.add(budgetMetric("Trip budget", budget));
+        summary.add(budgetMetric("Planned cost", planned));
+        summary.add(budgetMetric("Remaining", remaining));
         body.add(summary, BorderLayout.NORTH);
+        body.add(activities, BorderLayout.CENTER);
         detail.add(body, BorderLayout.CENTER);
         detailArea.add(detail, "trip");
         return detailArea;
+    }
+
+    private static JPanel budgetMetric(String title, JLabel value) {
+        JPanel metric = new JPanel(new GridLayout(0, 1, 0, 5));
+        metric.setOpaque(false);
+        metric.add(label(title, new Font(Font.SANS_SERIF, Font.PLAIN, 15), MUTED));
+        metric.add(value);
+        return metric;
+    }
+
+    private void openActivityForm(TripCatalogService service) {
+        Trip trip = tripList.getSelectedValue();
+        if (trip != null) {
+            new NewActivityDialog(this, service, trip, conflicts -> {
+                showSelectedTrip();
+                activities.activityAdded(conflicts);
+            }).setVisible(true);
+        }
     }
 
     private void showSelectedTrip() {
@@ -146,6 +170,10 @@ public final class TripPlannerFrame extends JFrame {
         destination.setToolTipText("Destination: " + trip.getDestination());
         dates.setText(formatDates(trip));
         budget.setText(trip.getBudget().setScale(2).toPlainString());
+        planned.setText(trip.getPlannedCost().setScale(2).toPlainString());
+        remaining.setText(trip.getRemainingBudget().setScale(2).toPlainString());
+        remaining.setForeground(trip.getRemainingBudget().signum() < 0 ? new Color(0x9D2921) : INK);
+        activities.showTrip(trip);
         cards.show(detailArea, "trip");
     }
 

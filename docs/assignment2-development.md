@@ -4,7 +4,13 @@
 
 Run `mvn compile exec:java` from the project folder. Create a trip with a destination, start date, end date and budget. Close the window and run the same command to see the saved trip. Derby creates `data/itinerary-db` on first launch.
 
-Run `mvn clean test` for the JUnit 4 suite. For the legacy console, run `mvn compile exec:java -Dexec.args=--console`. The legacy console reads `data/trips.dat` when present. The two entry points currently use separate stores. Activity editing and browsing are later milestones for the GUI.
+Run `mvn clean test` for the JUnit 4 suite. For the legacy console, run `mvn compile exec:java -Dexec.args=--console`. The legacy console reads `data/trips.dat` when present. The two entry points currently use separate stores.
+
+## Adding activities
+
+Select a trip and click **Add activity**. Enter the activity type, title, date, times, cost and details. The Activities table and budget summary update after saving. A time overlap is flagged while retaining the activity, following the console workflow. Derby adds the activities table when an existing trip database is opened.
+
+The Swing verification opened a database from the first milestone, checked that an out-of-range date preserved the form input, saved two overlapping activities, and recovered both activities and the remaining budget in a second process.
 
 ## Initial screen design
 
@@ -46,6 +52,7 @@ Cost         [      ]         Details [            ]
 | 2026-11-30 | Codex | Start the agreed first milestone in the existing Maven project. Create a trip in Swing, save it through a Derby JDBC DAO and read it back after restart. | Codex drafted the DAO, service, Swing window and dialog, and wrote tests and a local GUI smoke check. This is an AI assistance record for later student review. |
 | 2026-11-30 | Codex | Diagnose why Derby could not initialize the first database. | Generated SQL attempted a two-column date comparison as a column-level check. The startup test returned Derby SQLState 42621. The constraint was corrected and the database tests passed. |
 | 2026-11-30 | Codex | Verify input correction in the first Swing form. | The end-before-start scenario showed the generic message “Trip dates are invalid.” The message was made specific, the form retained its input, and the corrected date could be submitted without reopening the dialog. |
+| 2026-11-30 | Codex | Add activities to the selected trip in the existing Swing application. | Added the activity form, itinerary table and Derby storage. Verified schema upgrade, same-day conflict warnings, cost totals and relaunch persistence. |
 
 ## Reproducing the Derby initialization defect
 
