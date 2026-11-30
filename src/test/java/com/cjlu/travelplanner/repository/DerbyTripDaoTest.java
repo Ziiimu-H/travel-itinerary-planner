@@ -77,8 +77,9 @@ public class DerbyTripDaoTest {
         TripCatalogService service = new TripCatalogService(newDao());
         LocalDate day = LocalDate.of(2026, 12, 1);
 
-        assertThrows(IllegalArgumentException.class,
+        IllegalArgumentException invalidDates = assertThrows(IllegalArgumentException.class,
                 () -> service.createTrip("Hangzhou", day, day.minusDays(1), BigDecimal.TEN));
+        assertEquals("End date must be on or after the start date.", invalidDates.getMessage());
         assertThrows(IllegalArgumentException.class,
                 () -> service.createTrip("Hangzhou", day, day, new BigDecimal("0.001")));
         assertTrue(service.listTrips().isEmpty());

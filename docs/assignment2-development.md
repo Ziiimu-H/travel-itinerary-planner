@@ -1,0 +1,57 @@
+# Assignment 2 Development Record
+
+## Running the first milestone
+
+Run `mvn compile exec:java` from the project folder. Create a trip with a destination, start date, end date and budget. Close the window and run the same command to see the saved trip. Derby creates `data/itinerary-db` on first launch.
+
+Run `mvn clean test` for the JUnit 4 suite. For the legacy console, run `mvn compile exec:java -Dexec.args=--console`. The legacy console reads `data/trips.dat` when present. The two entry points currently use separate stores. Activity editing and browsing are later milestones for the GUI.
+
+## Initial screen design
+
+```text
+Trips                         Selected destination
+[Destination and dates]       Start and end dates
+[Destination and dates]       Trip budget
+[New trip]
+```
+
+Selecting a trip changes the details pane. New trip opens a short modal form so the trip list stays in place. Cancel closes the form. Validation feedback appears in the form and keeps the entered values.
+
+```text
+New trip
+Destination [                    ]
+Start date   [YYYY-MM-DD          ]
+End date     [YYYY-MM-DD          ]
+Budget       [                    ]
+[Validation feedback]
+                       [Cancel] [Create trip]
+```
+
+Activity editing is a design draft for the next milestone. It starts from a selected trip and day so the form has the correct context.
+
+```text
+Edit activity                 Selected trip and day
+Type         [Sightseeing / Transport / Accommodation]
+Title        [                                     ]
+Time         [Start] to [End]
+Cost         [      ]         Details [            ]
+[Time conflict or validation feedback]
+                                   [Cancel] [Save changes]
+```
+
+## AI usage working notes
+
+| Date | Tool | Task and prompt summary | Result and verification |
+|---|---|---|---|
+| 2026-11-30 | Codex | Start the agreed first milestone in the existing Maven project. Create a trip in Swing, save it through a Derby JDBC DAO and read it back after restart. | Codex drafted the DAO, service, Swing window and dialog, and wrote tests and a local GUI smoke check. This is an AI assistance record for later student review. |
+| 2026-11-30 | Codex | Diagnose why Derby could not initialize the first database. | Generated SQL attempted a two-column date comparison as a column-level check. The startup test returned Derby SQLState 42621. The constraint was corrected and the database tests passed. |
+| 2026-11-30 | Codex | Verify input correction in the first Swing form. | The end-before-start scenario showed the generic message “Trip dates are invalid.” The message was made specific, the form retained its input, and the corrected date could be submitted without reopening the dialog. |
+
+## Reproducing the Derby initialization defect
+
+The first DAO draft included `end_date DATE NOT NULL CHECK (end_date >= start_date)`. Replacing the corrected table-level constraint with that column declaration in a temporary copy reproduces SQLState `42621` on a clean database.
+
+- Commit containing the correction: `a6e7764` (`Persist trips in embedded Derby`)
+- Regression test: `DerbyTripDaoTest.createsAnEmptyDatabaseOnFirstUse`
+- Command: `mvn -Dtest=DerbyTripDaoTest#createsAnEmptyDatabaseOnFirstUse test`
+- Corrected constraint: `CONSTRAINT valid_trip_dates CHECK (end_date >= start_date)`, declared on the table

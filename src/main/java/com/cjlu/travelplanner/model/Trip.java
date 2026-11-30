@@ -35,8 +35,11 @@ public final class Trip implements Serializable {
         if (destination == null || destination.trim().isEmpty()) {
             throw new IllegalArgumentException("Destination is required");
         }
-        if (startDate == null || endDate == null || endDate.isBefore(startDate)) {
-            throw new IllegalArgumentException("Trip dates are invalid");
+        if (startDate == null || endDate == null) {
+            throw new IllegalArgumentException("Start and end dates are required.");
+        }
+        if (endDate.isBefore(startDate)) {
+            throw new IllegalArgumentException("End date must be on or after the start date.");
         }
         if (budget == null || budget.signum() < 0) {
             throw new IllegalArgumentException("Budget cannot be negative");
