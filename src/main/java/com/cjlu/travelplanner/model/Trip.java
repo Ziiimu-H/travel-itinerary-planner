@@ -8,10 +8,14 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 public final class Trip implements Serializable {
-    private final String id = UUID.randomUUID().toString();
+    // Preserve compatibility with trips saved by the Assignment 1 console.
+    private static final long serialVersionUID = -4896097872106239690L;
+
+    private final String id;
     private final String destination;
     private final LocalDate startDate;
     private final LocalDate endDate;
@@ -19,6 +23,15 @@ public final class Trip implements Serializable {
     private final Map<LocalDate, ItineraryDay> days = new LinkedHashMap<>();
 
     public Trip(String destination, LocalDate startDate, LocalDate endDate, BigDecimal budget) {
+        this(UUID.randomUUID().toString(), destination, startDate, endDate, budget);
+    }
+
+    public static Trip restore(
+            String id, String destination, LocalDate startDate, LocalDate endDate, BigDecimal budget) {
+        return new Trip(id, destination, startDate, endDate, budget);
+    }
+
+    private Trip(String id, String destination, LocalDate startDate, LocalDate endDate, BigDecimal budget) {
         if (destination == null || destination.trim().isEmpty()) {
             throw new IllegalArgumentException("Destination is required");
         }
@@ -28,6 +41,7 @@ public final class Trip implements Serializable {
         if (budget == null || budget.signum() < 0) {
             throw new IllegalArgumentException("Budget cannot be negative");
         }
+        this.id = Objects.requireNonNull(id);
         this.destination = destination.trim();
         this.startDate = startDate;
         this.endDate = endDate;
