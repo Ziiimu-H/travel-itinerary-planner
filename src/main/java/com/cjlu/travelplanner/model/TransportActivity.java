@@ -1,0 +1,11 @@
+package com.cjlu.travelplanner.model;
+
+import java.math.BigDecimal;
+import java.time.LocalTime;
+
+public final class TransportActivity extends Activity {
+    public TransportActivity(String title, LocalTime startTime, LocalTime endTime, BigDecimal cost, String details) {
+        super(title, startTime, endTime, cost, details);
+    }
+    @Override public ActivityType getType() { return ActivityType.TRANSPORT; }
+}
