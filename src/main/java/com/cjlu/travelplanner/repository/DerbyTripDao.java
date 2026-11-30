@@ -59,7 +59,8 @@ public final class DerbyTripDao implements TripDao {
     public List<Trip> findAll() throws IOException {
         String sql = """
                 SELECT t.trip_id, t.destination, t.start_date, t.end_date, t.budget,
-                       a.activity_date, a.activity_type, a.title, a.start_time, a.end_time, a.cost, a.details
+                       a.activity_id, a.activity_date, a.activity_type, a.title, a.start_time, a.end_time,
+                       a.cost, a.details
                 FROM trips t
                 LEFT JOIN trip_activities a ON t.trip_id = a.trip_id
                 ORDER BY t.start_date, t.destination, t.trip_id, a.activity_date, a.start_time, a.activity_id
@@ -82,7 +83,8 @@ public final class DerbyTripDao implements TripDao {
                 }
                 String activityType = rows.getString("activity_type");
                 if (activityType != null) {
-                    Activity activity = activityFactory.create(
+                    Activity activity = activityFactory.restore(
+                            rows.getLong("activity_id"),
                             ActivityType.valueOf(activityType),
                             rows.getString("title"),
                             LocalTime.parse(rows.getString("start_time")),
@@ -119,14 +121,14 @@ public final class DerbyTripDao implements TripDao {
     }
 
     @Override
-    public void insertActivity(String tripId, LocalDate date, Activity activity) throws IOException {
+    public long insertActivity(String tripId, LocalDate date, Activity activity) throws IOException {
         String sql = """
                 INSERT INTO trip_activities
                     (trip_id, activity_date, activity_type, title, start_time, end_time, cost, details)
                 VALUES (?, CAST(? AS DATE), ?, ?, ?, ?, ?, ?)
                 """;
         try (Connection connection = DriverManager.getConnection(url);
-             PreparedStatement statement = connection.prepareStatement(sql)) {
+             PreparedStatement statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             statement.setString(1, tripId);
             statement.setString(2, date.toString());
             statement.setString(3, activity.getType().name());
@@ -136,9 +138,42 @@ public final class DerbyTripDao implements TripDao {
             statement.setString(6, activity.getEndTime().toString());
             statement.setBigDecimal(7, activity.getCost().setScale(2, RoundingMode.UNNECESSARY));
             statement.setString(8, activity.getDetails());
-            statement.executeUpdate();
+
+            connection.setAutoCommit(false);
+            try {
+                statement.executeUpdate();
+                long id;
+                try (ResultSet keys = statement.getGeneratedKeys()) {
+                    if (!keys.next()) {
+                        throw new SQLException("Derby did not return the activity ID");
+                    }
+                    id = keys.getLong(1);
+                }
+                connection.commit();
+                return id;
+            } catch (SQLException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    e.addSuppressed(rollbackFailure);
+                }
+                throw e;
+            }
         } catch (SQLException e) {
             throw new IOException("Could not save the activity to Derby", e);
+        }
+    }
+
+    @Override
+    public void deleteActivity(String tripId, long activityId) throws IOException {
+        String sql = "DELETE FROM trip_activities WHERE trip_id = ? AND activity_id = ?";
+        try (Connection connection = DriverManager.getConnection(url);
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, tripId);
+            statement.setLong(2, activityId);
+            statement.executeUpdate();
+        } catch (SQLException e) {
+            throw new IOException("Could not delete the activity from Derby", e);
         }
     }
 

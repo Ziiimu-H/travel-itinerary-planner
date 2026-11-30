@@ -12,5 +12,7 @@ public interface TripDao {
 
     void insert(Trip trip) throws IOException;
 
-    void insertActivity(String tripId, LocalDate date, Activity activity) throws IOException;
+    long insertActivity(String tripId, LocalDate date, Activity activity) throws IOException;
+
+    void deleteActivity(String tripId, long activityId) throws IOException;
 }

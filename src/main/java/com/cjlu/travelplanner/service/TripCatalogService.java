@@ -1,6 +1,7 @@
 package com.cjlu.travelplanner.service;
 
 import com.cjlu.travelplanner.model.Activity;
+import com.cjlu.travelplanner.model.ItineraryDay;
 import com.cjlu.travelplanner.model.Trip;
 import com.cjlu.travelplanner.repository.TripDao;
 
@@ -13,6 +14,7 @@ public final class TripCatalogService {
     private static final int MAX_NAME_LENGTH = 200;
     private static final BigDecimal MAX_AMOUNT = new BigDecimal("99999999999999999.99");
     private final TripDao dao;
+    private final ActivityFactory activityFactory = new ActivityFactory();
 
     public TripCatalogService(TripDao dao) {
         this.dao = dao;
@@ -43,9 +45,27 @@ public final class TripCatalogService {
         validateAmount(activity.getCost(), "Cost");
         synchronized (trip) {
             List<Activity> conflicts = trip.findConflicts(date, activity);
-            dao.insertActivity(trip.getId(), date, activity);
-            trip.addActivity(date, activity);
+            long id = dao.insertActivity(trip.getId(), date, activity);
+            Activity saved = activityFactory.restore(id, activity.getType(), activity.getTitle(),
+                    activity.getStartTime(), activity.getEndTime(), activity.getCost(), activity.getDetails());
+            trip.addActivity(date, saved);
             return conflicts;
+        }
+    }
+
+    public void deleteActivity(Trip trip, long activityId) throws IOException {
+        synchronized (trip) {
+            for (ItineraryDay day : trip.getDays()) {
+                List<Activity> activities = day.getActivities();
+                for (int index = 0; index < activities.size(); index++) {
+                    if (activities.get(index).getId() == activityId) {
+                        dao.deleteActivity(trip.getId(), activityId);
+                        trip.removeActivity(day.getDate(), index);
+                        return;
+                    }
+                }
+            }
+            throw new IllegalArgumentException("Select an activity from this trip.");
         }
     }
 

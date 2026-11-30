@@ -1,5 +1,6 @@
 package com.cjlu.travelplanner.ui;
 
+import com.cjlu.travelplanner.model.Activity;
 import com.cjlu.travelplanner.model.Trip;
 import com.cjlu.travelplanner.service.TripCatalogService;
 
@@ -21,6 +22,8 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GridLayout;
 import java.awt.Insets;
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
@@ -59,7 +62,9 @@ public final class TripPlannerFrame extends JFrame {
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(PAPER);
         root.add(createTripList(service), BorderLayout.WEST);
-        activities = new TripActivitiesPanel(() -> openActivityForm(service));
+        activities = new TripActivitiesPanel(
+                () -> openActivityForm(service),
+                (date, activity) -> openDeleteConfirmation(service, date, activity));
         root.add(createDetails(), BorderLayout.CENTER);
         setContentPane(root);
 
@@ -160,6 +165,19 @@ public final class TripPlannerFrame extends JFrame {
         }
     }
 
+    private void openDeleteConfirmation(TripCatalogService service, LocalDate date, Activity activity) {
+        Trip trip = tripList.getSelectedValue();
+        if (trip != null) {
+            new DeleteActivityDialog(this, date.format(DATE), activity, () -> {
+                service.deleteActivity(trip, activity.getId());
+                return null;
+            }, () -> {
+                showSelectedTrip();
+                activities.activityDeleted();
+            }).setVisible(true);
+        }
+    }
+
     private void showSelectedTrip() {
         Trip trip = tripList.getSelectedValue();
         if (trip == null) {
@@ -171,8 +189,9 @@ public final class TripPlannerFrame extends JFrame {
         dates.setText(formatDates(trip));
         budget.setText(trip.getBudget().setScale(2).toPlainString());
         planned.setText(trip.getPlannedCost().setScale(2).toPlainString());
-        remaining.setText(trip.getRemainingBudget().setScale(2).toPlainString());
-        remaining.setForeground(trip.getRemainingBudget().signum() < 0 ? new Color(0x9D2921) : INK);
+        BigDecimal remainingBudget = trip.getRemainingBudget();
+        remaining.setText(remainingBudget.setScale(2).toPlainString());
+        remaining.setForeground(remainingBudget.signum() < 0 ? new Color(0x9D2921) : INK);
         activities.showTrip(trip);
         cards.show(detailArea, "trip");
     }

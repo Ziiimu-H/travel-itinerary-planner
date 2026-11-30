@@ -12,6 +12,10 @@ Select a trip and click **Add activity**. Enter the activity type, title, date, 
 
 The Swing verification opened a database from the first milestone, checked that an out-of-range date preserved the form input, saved two overlapping activities, and recovered both activities and the remaining budget in a second process.
 
+## Deleting activities
+
+Select one row and click **Delete activity**. Confirm using the title, date, times and cost shown in the dialog. The list and both budget figures update after the database deletion succeeds. The original trip budget is used to recalculate the remaining amount.
+
 ## Initial screen design
 
 ```text
@@ -53,6 +57,7 @@ Cost         [      ]         Details [            ]
 | 2026-11-30 | Codex | Diagnose why Derby could not initialize the first database. | Generated SQL attempted a two-column date comparison as a column-level check. The startup test returned Derby SQLState 42621. The constraint was corrected and the database tests passed. |
 | 2026-11-30 | Codex | Verify input correction in the first Swing form. | The end-before-start scenario showed the generic message “Trip dates are invalid.” The message was made specific, the form retained its input, and the corrected date could be submitted without reopening the dialog. |
 | 2026-11-30 | Codex | Add activities to the selected trip in the existing Swing application. | Added the activity form, itinerary table and Derby storage. Verified schema upgrade, same-day conflict warnings, cost totals and relaunch persistence. |
+| 2026-11-30 | Codex | Delete the selected activity and update planned cost and remaining budget together. | Used Derby activity IDs to target the selected row. Verified duplicate entries, failed deletions, budget updates and persistence across launches. |
 
 ## Reproducing the Derby initialization defect
 

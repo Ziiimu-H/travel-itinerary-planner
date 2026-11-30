@@ -132,7 +132,8 @@ public class DerbyTripDaoTest {
         assertTrue(service.addActivity(trip, day, first).isEmpty());
         assertTrue(service.addActivity(trip, day, adjacent).isEmpty());
         assertTrue(service.addActivity(trip, day.plusDays(1), overlapping).isEmpty());
-        assertEquals(List.of(first), service.addActivity(trip, day, overlapping));
+        assertEquals(List.of(first.getTitle()), service.addActivity(trip, day, overlapping)
+                .stream().map(Activity::getTitle).toList());
         assertEquals(3, service.listTrips().get(0).getDays().get(0).getActivities().size());
     }
 
@@ -166,6 +167,69 @@ public class DerbyTripDaoTest {
         assertEquals(trip.getId(), restored.getId());
         upgraded.addActivity(restored, day, activity(ActivityType.TRANSPORT, "Train", "08:00", "09:00", "2.00"));
         assertEquals("Train", upgraded.listTrips().get(0).getDays().get(0).getActivities().get(0).getTitle());
+    }
+
+    @Test
+    public void deletingTheSelectedOccurrenceUpdatesBothBudgetFiguresAndPersists() throws IOException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip trip = service.createTrip("Hangzhou", day, day, new BigDecimal("100.00"));
+        Activity ticket = activity(ActivityType.TRANSPORT, "Train", "08:00", "09:00", "12.75");
+        service.addActivity(trip, day, ticket);
+        service.addActivity(trip, day, ticket);
+        long firstId = trip.getDays().get(0).getActivities().get(0).getId();
+        long secondId = trip.getDays().get(0).getActivities().get(1).getId();
+
+        service.deleteActivity(trip, secondId);
+
+        assertEquals(firstId, trip.getDays().get(0).getActivities().get(0).getId());
+        assertEquals(1, trip.getDays().get(0).getActivities().size());
+        assertEquals(new BigDecimal("12.75"), trip.getPlannedCost());
+        assertEquals(new BigDecimal("87.25"), trip.getRemainingBudget());
+        Trip reloaded = new TripCatalogService(new DerbyTripDao(database)).listTrips().get(0);
+        assertEquals(List.of(firstId), reloaded.getDays().get(0).getActivities()
+                .stream().map(Activity::getId).toList());
+
+        service.deleteActivity(reloaded, firstId);
+
+        assertEquals(0, reloaded.getPlannedCost().signum());
+        assertEquals(new BigDecimal("100.00"), reloaded.getRemainingBudget());
+        assertTrue(service.listTrips().get(0).getDays().isEmpty());
+    }
+
+    @Test
+    public void cannotDeleteAnActivityFromAnotherTrip() throws IOException {
+        DerbyTripDao dao = newDao();
+        TripCatalogService service = new TripCatalogService(dao);
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip trip = service.createTrip("Hangzhou", day, day, BigDecimal.TEN);
+        Trip other = service.createTrip("Shanghai", day, day, BigDecimal.TEN);
+        service.addActivity(trip, day, activity(ActivityType.TRANSPORT, "Train", "08:00", "09:00", "2.50"));
+        long activityId = trip.getDays().get(0).getActivities().get(0).getId();
+
+        assertThrows(IllegalArgumentException.class, () -> service.deleteActivity(other, activityId));
+        dao.deleteActivity(other.getId(), activityId);
+
+        assertEquals(new BigDecimal("2.50"), service.listTrips().get(0).getPlannedCost());
+    }
+
+    @Test
+    public void databaseDeleteFailurePreservesActivityAndDisplayedBudget() throws IOException, SQLException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip trip = service.createTrip("Hangzhou", day, day, new BigDecimal("10.00"));
+        service.addActivity(trip, day, activity(ActivityType.TRANSPORT, "Train", "08:00", "09:00", "2.50"));
+        long activityId = trip.getDays().get(0).getActivities().get(0).getId();
+        try (Connection connection = DriverManager.getConnection("jdbc:derby:" + database);
+             Statement statement = connection.createStatement()) {
+            statement.executeUpdate("DROP TABLE trip_activities");
+        }
+
+        assertThrows(IOException.class, () -> service.deleteActivity(trip, activityId));
+
+        assertEquals(1, trip.getDays().get(0).getActivities().size());
+        assertEquals(new BigDecimal("2.50"), trip.getPlannedCost());
+        assertEquals(new BigDecimal("7.50"), trip.getRemainingBudget());
     }
 
     private static Activity activity(ActivityType type, String title, String start, String end, String cost) {

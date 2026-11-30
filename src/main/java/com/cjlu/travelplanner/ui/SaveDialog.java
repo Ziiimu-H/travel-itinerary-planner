@@ -77,6 +77,10 @@ abstract class SaveDialog<T> extends JDialog {
         setContentPane(content);
     }
 
+    final void defaultToCancel() {
+        getRootPane().setDefaultButton(cancel);
+    }
+
     final void finishLayout() {
         pack();
         setMinimumSize(getSize());
