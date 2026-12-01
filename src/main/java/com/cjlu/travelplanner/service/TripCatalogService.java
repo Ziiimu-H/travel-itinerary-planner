@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 public final class TripCatalogService {
     private static final int MAX_NAME_LENGTH = 200;
@@ -34,7 +35,12 @@ public final class TripCatalogService {
             throw new IllegalArgumentException("Trip dates must use a year from 0001 to 9999.");
         }
         validateAmount(budget, "Budget");
-        dao.insert(trip);
+        Optional<Trip> conflict = dao.insertOrFindDateConflict(trip);
+        if (conflict.isPresent()) {
+            Trip existing = conflict.get();
+            throw new IllegalArgumentException("These dates overlap with an existing trip from "
+                    + existing.getStartDate() + " to " + existing.getEndDate() + ".");
+        }
         return trip;
     }
 

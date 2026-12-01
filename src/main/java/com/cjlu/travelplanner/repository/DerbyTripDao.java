@@ -19,6 +19,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 public final class DerbyTripDao implements TripDao {
     private static final String TABLE_ALREADY_EXISTS = "X0Y32";
@@ -73,12 +74,7 @@ public final class DerbyTripDao implements TripDao {
             while (rows.next()) {
                 String id = rows.getString("trip_id");
                 if (trip == null || !id.equals(trip.getId())) {
-                    trip = Trip.restore(
-                            id,
-                            rows.getString("destination"),
-                            LocalDate.parse(rows.getString("start_date")),
-                            LocalDate.parse(rows.getString("end_date")),
-                            rows.getBigDecimal("budget"));
+                    trip = readTrip(rows);
                     trips.add(trip);
                 }
                 String activityType = rows.getString("activity_type");
@@ -100,14 +96,62 @@ public final class DerbyTripDao implements TripDao {
         }
     }
 
+    private static Trip readTrip(ResultSet row) throws SQLException {
+        return Trip.restore(
+                row.getString("trip_id"),
+                row.getString("destination"),
+                LocalDate.parse(row.getString("start_date")),
+                LocalDate.parse(row.getString("end_date")),
+                row.getBigDecimal("budget"));
+    }
+
     @Override
-    public void insert(Trip trip) throws IOException {
+    public Optional<Trip> insertOrFindDateConflict(Trip trip) throws IOException {
+        try (Connection connection = DriverManager.getConnection(url)) {
+            connection.setAutoCommit(false);
+            try {
+                // Keep the date check and insert atomic across all connections.
+                try (Statement lock = connection.createStatement()) {
+                    lock.executeUpdate("LOCK TABLE trips IN EXCLUSIVE MODE");
+                }
+                Optional<Trip> conflict = findDateConflict(connection, trip);
+                if (conflict.isEmpty()) {
+                    insertTrip(connection, trip);
+                }
+                connection.commit();
+                return conflict;
+            } catch (SQLException | RuntimeException e) {
+                rollback(connection, e);
+                throw e;
+            }
+        } catch (SQLException e) {
+            throw new IOException("Could not save the trip to Derby", e);
+        }
+    }
+
+    private static Optional<Trip> findDateConflict(Connection connection, Trip trip) throws SQLException {
+        String sql = """
+                SELECT trip_id, destination, start_date, end_date, budget
+                FROM trips
+                WHERE start_date <= CAST(? AS DATE) AND end_date >= CAST(? AS DATE)
+                ORDER BY start_date, end_date, trip_id
+                FETCH FIRST ROW ONLY
+                """;
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, trip.getEndDate().toString());
+            statement.setString(2, trip.getStartDate().toString());
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next() ? Optional.of(readTrip(rows)) : Optional.empty();
+            }
+        }
+    }
+
+    private static void insertTrip(Connection connection, Trip trip) throws SQLException {
         String sql = """
                 INSERT INTO trips (trip_id, destination, start_date, end_date, budget)
                 VALUES (?, ?, CAST(? AS DATE), CAST(? AS DATE), ?)
                 """;
-        try (Connection connection = DriverManager.getConnection(url);
-             PreparedStatement statement = connection.prepareStatement(sql)) {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, trip.getId());
             statement.setString(2, trip.getDestination());
             // ISO text avoids converting a calendar date through the legacy JDBC date API.
@@ -115,8 +159,6 @@ public final class DerbyTripDao implements TripDao {
             statement.setString(4, trip.getEndDate().toString());
             statement.setBigDecimal(5, trip.getBudget().setScale(2, RoundingMode.UNNECESSARY));
             statement.executeUpdate();
-        } catch (SQLException e) {
-            throw new IOException("Could not save the trip to Derby", e);
         }
     }
 
@@ -152,11 +194,7 @@ public final class DerbyTripDao implements TripDao {
                 connection.commit();
                 return id;
             } catch (SQLException e) {
-                try {
-                    connection.rollback();
-                } catch (SQLException rollbackFailure) {
-                    e.addSuppressed(rollbackFailure);
-                }
+                rollback(connection, e);
                 throw e;
             }
         } catch (SQLException e) {
@@ -174,6 +212,14 @@ public final class DerbyTripDao implements TripDao {
             statement.executeUpdate();
         } catch (SQLException e) {
             throw new IOException("Could not delete the activity from Derby", e);
+        }
+    }
+
+    private static void rollback(Connection connection, Exception cause) {
+        try {
+            connection.rollback();
+        } catch (SQLException rollbackFailure) {
+            cause.addSuppressed(rollbackFailure);
         }
     }
 

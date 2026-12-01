@@ -2,7 +2,7 @@
 
 ## Running the first milestone
 
-Run `mvn compile exec:java` from the project folder. Create a trip with a destination, start date, end date and budget. Close the window and run the same command to see the saved trip. Derby creates `data/itinerary-db` on first launch.
+Run `mvn compile exec:java` from the project folder. Create a trip with a destination, start date, end date and budget. Close the window and run the same command to see the saved trip. Derby creates `data/itinerary-db` on first launch. When creating a trip, both the start and end days count. If those dates intersect an existing trip, the form shows the conflicting range and keeps the entered values.
 
 Run `mvn clean test` for the JUnit 4 suite. For the legacy console, run `mvn compile exec:java -Dexec.args=--console`. The legacy console reads `data/trips.dat` when present. The two entry points currently use separate stores.
 
@@ -58,6 +58,7 @@ Cost         [      ]         Details [            ]
 | 2026-11-30 | Codex | Verify input correction in the first Swing form. | The end-before-start scenario showed the generic message “Trip dates are invalid.” The message was made specific, the form retained its input, and the corrected date could be submitted without reopening the dialog. |
 | 2026-11-30 | Codex | Add activities to the selected trip in the existing Swing application. | Added the activity form, itinerary table and Derby storage. Verified schema upgrade, same-day conflict warnings, cost totals and relaunch persistence. |
 | 2026-11-30 | Codex | Delete the selected activity and update planned cost and remaining budget together. | Used Derby activity IDs to target the selected row. Verified duplicate entries, failed deletions, budget updates and persistence across launches. |
+| 2026-12-01 | Codex | Prevent overlapping dates when creating a trip. | Added an inclusive overlap check in the same Derby transaction as the insert. Verified shared-date boundaries, adjacent dates, and concurrent creation from two connections. |
 
 ## Reproducing the Derby initialization defect
 

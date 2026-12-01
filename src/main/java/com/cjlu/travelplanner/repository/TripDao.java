@@ -6,11 +6,13 @@ import com.cjlu.travelplanner.model.Trip;
 import java.io.IOException;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 public interface TripDao {
     List<Trip> findAll() throws IOException;
 
-    void insert(Trip trip) throws IOException;
+    // A present result identifies the existing trip that prevented the insert.
+    Optional<Trip> insertOrFindDateConflict(Trip trip) throws IOException;
 
     long insertActivity(String tripId, LocalDate date, Activity activity) throws IOException;
 

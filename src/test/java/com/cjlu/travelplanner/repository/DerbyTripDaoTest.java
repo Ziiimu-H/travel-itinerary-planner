@@ -21,6 +21,12 @@ import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
@@ -69,9 +75,9 @@ public class DerbyTripDaoTest {
         DerbyTripDao dao = newDao();
         LocalDate day = LocalDate.of(2026, 12, 1);
         Trip saved = new TripCatalogService(dao).createTrip("Hangzhou", day, day, BigDecimal.TEN);
-        Trip duplicate = Trip.restore(saved.getId(), "Shanghai", day, day, BigDecimal.TEN);
+        Trip duplicate = Trip.restore(saved.getId(), "Shanghai", day.plusDays(1), day.plusDays(1), BigDecimal.TEN);
 
-        assertThrows(IOException.class, () -> dao.insert(duplicate));
+        assertThrows(IOException.class, () -> dao.insertOrFindDateConflict(duplicate));
 
         List<Trip> trips = dao.findAll();
         assertEquals(1, trips.size());
@@ -96,7 +102,7 @@ public class DerbyTripDaoTest {
         TripCatalogService service = new TripCatalogService(newDao());
         LocalDate day = LocalDate.of(2026, 12, 1);
         Trip trip = service.createTrip("Hangzhou", day, day.plusDays(1), new BigDecimal("150.00"));
-        Trip other = service.createTrip("Shanghai", day, day, BigDecimal.TEN);
+        Trip other = service.createTrip("Shanghai", day.plusDays(2), day.plusDays(2), BigDecimal.TEN);
         Activity walk = activity(ActivityType.SIGHTSEEING, "West Lake", "09:00:00.123456789", "10:30", "42.25");
         Activity train = activity(ActivityType.TRANSPORT, "Train", "08:00", "08:30", "12.50");
 
@@ -203,7 +209,7 @@ public class DerbyTripDaoTest {
         TripCatalogService service = new TripCatalogService(dao);
         LocalDate day = LocalDate.of(2026, 12, 1);
         Trip trip = service.createTrip("Hangzhou", day, day, BigDecimal.TEN);
-        Trip other = service.createTrip("Shanghai", day, day, BigDecimal.TEN);
+        Trip other = service.createTrip("Shanghai", day.plusDays(2), day.plusDays(2), BigDecimal.TEN);
         service.addActivity(trip, day, activity(ActivityType.TRANSPORT, "Train", "08:00", "09:00", "2.50"));
         long activityId = trip.getDays().get(0).getActivities().get(0).getId();
 
@@ -230,6 +236,74 @@ public class DerbyTripDaoTest {
         assertEquals(1, trip.getDays().get(0).getActivities().size());
         assertEquals(new BigDecimal("2.50"), trip.getPlannedCost());
         assertEquals(new BigDecimal("7.50"), trip.getRemainingBudget());
+    }
+
+    @Test
+    public void rejectsOverlappingTripDatesIncludingSharedStartAndEndDays() throws IOException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate start = LocalDate.of(2026, 12, 10);
+        LocalDate end = start.plusDays(2);
+        Trip first = service.createTrip("Hangzhou", start, end, BigDecimal.TEN);
+        List<List<LocalDate>> overlaps = List.of(
+                List.of(start.minusDays(2), start),
+                List.of(end, end.plusDays(2)),
+                List.of(start.plusDays(1), start.plusDays(1)),
+                List.of(start.minusDays(1), end.plusDays(1)),
+                List.of(start, end));
+
+        for (List<LocalDate> range : overlaps) {
+            IllegalArgumentException conflict = assertThrows(IllegalArgumentException.class,
+                    () -> service.createTrip("Shanghai", range.get(0), range.get(1), BigDecimal.TEN));
+            assertEquals("These dates overlap with an existing trip from 2026-12-10 to 2026-12-12.",
+                    conflict.getMessage());
+        }
+        assertEquals(List.of(first.getId()), new DerbyTripDao(database).findAll()
+                .stream().map(Trip::getId).toList());
+    }
+
+    @Test
+    public void allowsTripsEndingTheDayBeforeOrStartingTheDayAfterAnExistingTrip() throws IOException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 10);
+        service.createTrip("Main", day, day.plusDays(2), BigDecimal.TEN);
+        service.createTrip("Before", day.minusDays(1), day.minusDays(1), BigDecimal.TEN);
+        service.createTrip("After", day.plusDays(3), day.plusDays(3), BigDecimal.TEN);
+
+        assertEquals(List.of("Before", "Main", "After"),
+                service.listTrips().stream().map(Trip::getDestination).toList());
+    }
+
+    @Test
+    public void concurrentTripCreationCannotSaveBothOverlappingTrips() throws Exception {
+        TripCatalogService first = new TripCatalogService(newDao());
+        TripCatalogService second = new TripCatalogService(new DerbyTripDao(database));
+        LocalDate day = LocalDate.of(2026, 12, 10);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> firstSaved = workers.submit(tryTripCreation(first, day, start));
+            Future<Boolean> secondSaved = workers.submit(tryTripCreation(second, day.plusDays(1), start));
+            start.countDown();
+
+            assertTrue(firstSaved.get(10, TimeUnit.SECONDS) != secondSaved.get(10, TimeUnit.SECONDS));
+            assertEquals(1, first.listTrips().size());
+        } finally {
+            workers.shutdownNow();
+        }
+    }
+
+    private static Callable<Boolean> tryTripCreation(
+            TripCatalogService service, LocalDate startDay, CountDownLatch start) {
+        return () -> {
+            start.await();
+            try {
+                service.createTrip("Hangzhou", startDay, startDay.plusDays(2), BigDecimal.TEN);
+                return true;
+            } catch (IllegalArgumentException conflict) {
+                assertTrue(conflict.getMessage().contains("overlap with an existing trip"));
+                return false;
+            }
+        };
     }
 
     private static Activity activity(ActivityType type, String title, String start, String end, String cost) {
