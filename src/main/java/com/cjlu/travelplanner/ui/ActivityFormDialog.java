@@ -9,7 +9,10 @@ import com.cjlu.travelplanner.service.TripCatalogService;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JComboBox;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import java.awt.Component;
 import java.math.BigDecimal;
@@ -20,9 +23,10 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
-final class NewActivityDialog extends SaveDialog<List<Activity>> {
+final class ActivityFormDialog extends SaveDialog<List<Activity>> {
     private final TripCatalogService service;
     private final Trip trip;
+    private final Activity original;
     private final ActivityFactory activityFactory = new ActivityFactory();
     private final JComboBox<ActivityType> type = new JComboBox<>(ActivityType.values());
     private final JTextField date = field("activityDate");
@@ -30,12 +34,15 @@ final class NewActivityDialog extends SaveDialog<List<Activity>> {
     private final JTextField start = field("activityStart");
     private final JTextField end = field("activityEnd");
     private final JTextField cost = field("activityCost");
-    private final JTextField details = field("activityDetails");
+    private final JTextArea details = new JTextArea(2, 20);
 
-    NewActivityDialog(JFrame owner, TripCatalogService service, Trip trip, Consumer<List<Activity>> onAdded) {
-        super(owner, "New activity", "Add activity", onAdded);
+    ActivityFormDialog(JFrame owner, TripCatalogService service, Trip trip, LocalDate activityDate,
+                       Activity original, Consumer<List<Activity>> onSaved) {
+        super(owner, original == null ? "New activity" : "Edit activity",
+                original == null ? "Add activity" : "Save activity", onSaved);
         this.service = service;
         this.trip = trip;
+        this.original = original;
         type.setName("activityType");
         type.setRenderer(new DefaultListCellRenderer() {
             @Override
@@ -45,16 +52,29 @@ final class NewActivityDialog extends SaveDialog<List<Activity>> {
                 return super.getListCellRendererComponent(list, label, index, selected, focused);
             }
         });
-        date.setText(trip.getStartDate().toString());
+        date.setText(activityDate.toString());
         cost.setText("0.00");
+        details.setName("activityDetails");
+        details.setLineWrap(true);
+        details.setWrapStyleWord(true);
+        if (original != null) {
+            type.setSelectedItem(original.getType());
+            title.setText(original.getTitle());
+            start.setText(original.getStartTime().toString());
+            end.setText(original.getEndTime().toString());
+            cost.setText(original.getCost().toPlainString());
+            details.setText(original.getDetails());
+            details.setCaretPosition(0);
+        }
 
         addField("Title", title);
         addField("Type", type);
+        addField("Trip dates", new JLabel(trip.getStartDate() + " to " + trip.getEndDate()));
         addField("Date (YYYY-MM-DD)", date);
         addField("Start time (HH:MM)", start);
         addField("End time (HH:MM)", end);
         addField("Cost", cost);
-        addField("Details (required)", details);
+        addField("Details (required)", new JScrollPane(details), details);
         finishLayout();
     }
 
@@ -66,7 +86,9 @@ final class NewActivityDialog extends SaveDialog<List<Activity>> {
         BigDecimal amount = readAmount(cost, "Cost");
         Activity activity = activityFactory.create(
                 (ActivityType) type.getSelectedItem(), title.getText(), startTime, endTime, amount, details.getText());
-        return () -> service.addActivity(trip, day, activity);
+        return original == null
+                ? () -> service.addActivity(trip, day, activity)
+                : () -> service.editActivity(trip, original.getId(), day, activity);
     }
 
     static String typeLabel(ActivityType type) {

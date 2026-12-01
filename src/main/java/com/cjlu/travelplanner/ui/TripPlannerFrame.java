@@ -20,6 +20,7 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.awt.Insets;
 import java.math.BigDecimal;
@@ -41,9 +42,9 @@ public final class TripPlannerFrame extends JFrame {
             .thenComparing(Trip::getDestination)
             .thenComparing(Trip::getId);
 
+    private final TripCatalogService service;
     private final DefaultListModel<Trip> trips = new DefaultListModel<>();
     private final JList<Trip> tripList = new JList<>(trips);
-    private final JButton deleteTripButton = new JButton("Delete trip");
     private final CardLayout cards = new CardLayout();
     private final JPanel detailArea = new JPanel(cards);
     private final JLabel destination = label("", new Font("Georgia", Font.PLAIN, 38), INK);
@@ -55,17 +56,17 @@ public final class TripPlannerFrame extends JFrame {
 
     public TripPlannerFrame(TripCatalogService service, List<Trip> savedTrips) {
         super("Travel Itinerary Planner");
+        this.service = service;
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        setMinimumSize(new Dimension(800, 490));
-        setSize(960, 620);
+        setMinimumSize(new Dimension(880, 540));
+        setSize(960, 640);
         setLocationRelativeTo(null);
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(PAPER);
-        root.add(createTripList(service), BorderLayout.WEST);
-        activities = new TripActivitiesPanel(
-                () -> openActivityForm(service),
-                (date, activity) -> openActivityDeletion(service, date, activity));
+        root.add(createTripList(), BorderLayout.WEST);
+        activities = new TripActivitiesPanel(this::openActivityCreation, this::openActivityEdit,
+                this::openActivityDeletion);
         root.add(createDetails(), BorderLayout.CENTER);
         setContentPane(root);
 
@@ -81,7 +82,7 @@ public final class TripPlannerFrame extends JFrame {
         showSelectedTrip();
     }
 
-    private JPanel createTripList(TripCatalogService service) {
+    private JPanel createTripList() {
         JPanel sidebar = new JPanel(new BorderLayout(0, 19));
         sidebar.setPreferredSize(new Dimension(290, 0));
         sidebar.setBackground(FOREST);
@@ -105,22 +106,23 @@ public final class TripPlannerFrame extends JFrame {
         create.setMnemonic('N');
         create.setMargin(new Insets(8, 12, 8, 12));
         create.addActionListener(event ->
-                new NewTripDialog(this, service, this::addTrip).setVisible(true));
-        deleteTripButton.setMnemonic('T');
-        deleteTripButton.setMargin(new Insets(8, 12, 8, 12));
-        deleteTripButton.addActionListener(event -> openTripDeletion(service));
+                new TripFormDialog(this, service, null, this::showSavedTrip).setVisible(true));
+        JButton find = new JButton("Find trips");
+        find.setMnemonic('F');
+        find.setMargin(new Insets(8, 12, 8, 12));
+        find.addActionListener(event -> new TripSearchDialog(this, service, this::showSavedTrip).setVisible(true));
 
         JPanel actions = new JPanel(new GridLayout(1, 2, 8, 0));
         actions.setOpaque(false);
         actions.add(create);
-        actions.add(deleteTripButton);
+        actions.add(find);
         sidebar.add(actions, BorderLayout.SOUTH);
         return sidebar;
     }
 
     private JPanel createDetails() {
         detailArea.setBackground(PAPER);
-        detailArea.setBorder(BorderFactory.createEmptyBorder(41, 46, 40, 46));
+        detailArea.setBorder(BorderFactory.createEmptyBorder(30, 34, 29, 34));
 
         JPanel empty = new JPanel(new BorderLayout(0, 12));
         empty.setOpaque(false);
@@ -131,12 +133,25 @@ public final class TripPlannerFrame extends JFrame {
         empty.add(hint, BorderLayout.CENTER);
         detailArea.add(empty, "empty");
 
-        JPanel detail = new JPanel(new BorderLayout(0, 23));
+        JPanel detail = new JPanel(new BorderLayout(0, 17));
         detail.setOpaque(false);
         JPanel heading = new JPanel(new BorderLayout(0, 10));
         heading.setOpaque(false);
         heading.add(destination, BorderLayout.NORTH);
-        heading.add(dates, BorderLayout.CENTER);
+        JPanel tripActions = new JPanel(new FlowLayout(FlowLayout.TRAILING, 6, 0));
+        tripActions.setOpaque(false);
+        JButton editTrip = new JButton("Edit trip");
+        editTrip.addActionListener(event -> openTripEdit());
+        JButton deleteTrip = new JButton("Delete trip");
+        deleteTrip.setMnemonic('T');
+        deleteTrip.addActionListener(event -> openTripDeletion());
+        tripActions.add(editTrip);
+        tripActions.add(deleteTrip);
+        JPanel datesAndActions = new JPanel(new BorderLayout(8, 0));
+        datesAndActions.setOpaque(false);
+        datesAndActions.add(dates, BorderLayout.CENTER);
+        datesAndActions.add(tripActions, BorderLayout.EAST);
+        heading.add(datesAndActions, BorderLayout.CENTER);
         detail.add(heading, BorderLayout.NORTH);
 
         JPanel body = new JPanel(new BorderLayout(0, 20));
@@ -164,17 +179,28 @@ public final class TripPlannerFrame extends JFrame {
         return metric;
     }
 
-    private void openActivityForm(TripCatalogService service) {
+    private void openActivityCreation() {
         Trip trip = tripList.getSelectedValue();
         if (trip != null) {
-            new NewActivityDialog(this, service, trip, conflicts -> {
+            new ActivityFormDialog(this, service, trip, trip.getStartDate(), null, conflicts -> {
                 showSelectedTrip();
                 activities.activityAdded(conflicts);
             }).setVisible(true);
         }
     }
 
-    private void openActivityDeletion(TripCatalogService service, LocalDate date, Activity activity) {
+    private void openActivityEdit(LocalDate date, Activity activity) {
+        Trip trip = tripList.getSelectedValue();
+        if (trip != null) {
+            new ActivityFormDialog(this, service, trip, date, activity, conflicts -> {
+                showSelectedTrip();
+                activities.selectActivity(activity.getId());
+                activities.activityEdited(conflicts);
+            }).setVisible(true);
+        }
+    }
+
+    private void openActivityDeletion(LocalDate date, Activity activity) {
         Trip trip = tripList.getSelectedValue();
         if (trip != null) {
             new DeleteActivityDialog(this, date.format(DATE), activity, () -> {
@@ -187,7 +213,14 @@ public final class TripPlannerFrame extends JFrame {
         }
     }
 
-    private void openTripDeletion(TripCatalogService service) {
+    private void openTripEdit() {
+        Trip trip = tripList.getSelectedValue();
+        if (trip != null) {
+            new TripFormDialog(this, service, trip, this::showSavedTrip).setVisible(true);
+        }
+    }
+
+    private void openTripDeletion() {
         Trip trip = tripList.getSelectedValue();
         if (trip != null) {
             new DeleteTripDialog(this, formatDates(trip), trip, () -> {
@@ -199,7 +232,6 @@ public final class TripPlannerFrame extends JFrame {
 
     private void showSelectedTrip() {
         Trip trip = tripList.getSelectedValue();
-        deleteTripButton.setEnabled(trip != null);
         if (trip == null) {
             cards.show(detailArea, "empty");
             return;
@@ -216,7 +248,13 @@ public final class TripPlannerFrame extends JFrame {
         cards.show(detailArea, "trip");
     }
 
-    private void addTrip(Trip trip) {
+    private void showSavedTrip(Trip trip) {
+        for (int index = 0; index < trips.size(); index++) {
+            if (trips.get(index).getId().equals(trip.getId())) {
+                trips.remove(index);
+                break;
+            }
+        }
         int position = 0;
         while (position < trips.size() && TRIP_ORDER.compare(trips.get(position), trip) < 0) {
             position++;
@@ -242,7 +280,7 @@ public final class TripPlannerFrame extends JFrame {
         showSelectedTrip();
     }
 
-    private static String formatDates(Trip trip) {
+    static String formatDates(Trip trip) {
         String start = trip.getStartDate().format(DATE);
         if (trip.getStartDate().equals(trip.getEndDate())) {
             return start;

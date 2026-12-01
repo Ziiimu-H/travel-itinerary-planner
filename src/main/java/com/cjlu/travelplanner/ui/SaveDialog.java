@@ -14,7 +14,6 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingWorker;
 import java.awt.BorderLayout;
 import java.awt.Color;
-import java.awt.Component;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.awt.event.ActionEvent;
@@ -22,12 +21,15 @@ import java.awt.event.KeyEvent;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 
 abstract class SaveDialog<T> extends JDialog {
     private final JPanel fields = new JPanel(new GridLayout(0, 2, 12, 12));
+    private final List<JComponent> inputs = new ArrayList<>();
     private final JTextArea feedback = new JTextArea(2, 36);
     private final JButton save;
     private final JButton cancel = new JButton("Cancel");
@@ -134,8 +136,8 @@ abstract class SaveDialog<T> extends JDialog {
     }
 
     private void setSaving(boolean saving) {
-        for (Component component : fields.getComponents()) {
-            component.setEnabled(!saving);
+        for (JComponent input : inputs) {
+            input.setEnabled(!saving);
         }
         save.setEnabled(!saving);
         save.setText(saving ? "Saving…" : actionLabel);
@@ -168,8 +170,13 @@ abstract class SaveDialog<T> extends JDialog {
     }
 
     final void addField(String text, JComponent field) {
+        addField(text, field, field);
+    }
+
+    final void addField(String text, JComponent field, JComponent input) {
         JLabel label = new JLabel(text);
-        label.setLabelFor(field);
+        label.setLabelFor(input);
+        inputs.add(input);
         fields.add(label);
         fields.add(field);
     }

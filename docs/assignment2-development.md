@@ -1,6 +1,6 @@
 # Assignment 2 Development Record
 
-## Running the first milestone
+## Running the planner
 
 Run `mvn compile exec:java` from the project folder. Create a trip with a destination, start date, end date and budget. Close the window and run the same command to see the saved trip. Derby creates `data/itinerary-db` on first launch. When creating a trip, both the start and end days count. If those dates intersect an existing trip, the form shows the conflicting range and keeps the entered values.
 
@@ -19,6 +19,28 @@ Select a trip in the sidebar and click **Delete trip**. The confirmation shows t
 ## Deleting activities
 
 Select one row and click **Delete activity**. Confirm using the title, date, times and cost shown in the dialog. The list and both budget figures update after the database deletion succeeds. The original trip budget is used to recalculate the remaining amount.
+
+## Finding and editing saved trips
+
+Use **Find trips** to search Derby by a destination substring or to find a trip covering an exact date. The date search includes the start and end dates. Select a result and click **Open trip**. Destination searches ignore case and treat punctuation as text.
+
+Click **Edit trip** to change the selected trip's destination, dates or budget. The form is prefilled. The save is rejected if the new dates overlap another trip or leave an existing activity outside the trip. The form keeps your input and identifies the date that needs attention. Updating a trip preserves its activities.
+
+Select a row and use **Edit activity** to change that activity's date, type, time, cost or details. An edited activity keeps its ID, the budget totals recalculate after saving, and an overlap warning compares the activity with the other activities on the chosen date. The form preserves multiline details.
+
+### Derby operations
+
+| Read operation | Entry point or purpose |
+|---|---|
+| Load saved trips with their activities | Main window on startup |
+| Match destinations by literal substring | Find trips by destination |
+| Find trips covering a specific date | Find trips by trip date |
+| Check whether dates overlap another trip | Create or edit a trip |
+| Find an activity outside the proposed date range | Edit a trip |
+| Read the updated trip and its activities by ID | Refresh the trip after saving an edit |
+| Read the current trip date range | Validate the activity date during a write |
+
+The six write actions are creating, updating and deleting a trip, and creating, updating and deleting an activity. Changes use prepared statements. Derby serializes the date checks and writes that can change trip or activity dates.
 
 ## Initial screen design
 
@@ -41,7 +63,7 @@ Budget       [                    ]
                        [Cancel] [Create trip]
 ```
 
-Activity editing is a design draft for the next milestone. It starts from a selected trip and day so the form has the correct context.
+The activity form opens from the selected trip. In edit mode it opens with the saved date and other fields filled in.
 
 ```text
 Edit activity                 Selected trip and day
@@ -64,6 +86,7 @@ Cost         [      ]         Details [            ]
 | 2026-11-30 | Codex | Delete the selected activity and update planned cost and remaining budget together. | Used Derby activity IDs to target the selected row. Verified duplicate entries, failed deletions, budget updates and persistence across launches. |
 | 2026-12-01 | Codex | Prevent overlapping dates when creating a trip. | Added an inclusive overlap check in the same Derby transaction as the insert. Verified shared-date boundaries, adjacent dates, and concurrent creation from two connections. |
 | 2026-12-01 | Codex | Add a way to delete a cancelled trip. | Added a Swing confirmation and a Derby transaction that removes the trip and its activities. Verified that deletion releases its dates and that a database failure restores the activities. |
+| 2026-12-01 | Codex | Improve the planner against the Assignment 2 scoring rubric. | Added Derby-backed destination and date searches, prefilled editing forms and regression tests. Reviewed the search layout so the Search button stays on the same row in date mode, and made activity details multiline so an edit preserves previously saved notes. |
 
 ## Reproducing the Derby initialization defect
 
