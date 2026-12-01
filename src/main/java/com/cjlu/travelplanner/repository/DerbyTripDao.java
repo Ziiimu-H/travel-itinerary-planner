@@ -254,6 +254,7 @@ public final class DerbyTripDao implements TripDao {
                 """;
         return inTripTransaction("Could not save the activity to Derby", connection -> {
             requireTripDate(connection, tripId, date);
+            rejectActivityOverlap(connection, tripId, date, activity, 0);
             try (PreparedStatement statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
                 bindActivityFields(statement, date, activity, tripId);
                 statement.executeUpdate();
@@ -276,6 +277,7 @@ public final class DerbyTripDao implements TripDao {
                 """;
         inTripTransaction("Could not update the activity in Derby", connection -> {
             requireTripDate(connection, tripId, date);
+            rejectActivityOverlap(connection, tripId, date, activity, activityId);
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 bindActivityFields(statement, date, activity, tripId);
                 statement.setLong(9, activityId);
@@ -299,6 +301,31 @@ public final class DerbyTripDao implements TripDao {
                 LocalDate end = LocalDate.parse(rows.getString("end_date"));
                 if (date.isBefore(start) || date.isAfter(end)) {
                     throw new IllegalArgumentException("Activity date must be within trip dates.");
+                }
+            }
+        }
+    }
+
+    private static void rejectActivityOverlap(Connection connection, String tripId, LocalDate date,
+                                              Activity activity, long excludedActivityId) throws SQLException {
+        String sql = """
+                SELECT start_time, end_time
+                FROM trip_activities
+                WHERE trip_id = ? AND activity_date = CAST(? AS DATE) AND activity_id <> ?
+                ORDER BY start_time, activity_id
+                """;
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, tripId);
+            statement.setString(2, date.toString());
+            statement.setLong(3, excludedActivityId);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    LocalTime start = LocalTime.parse(rows.getString("start_time"));
+                    LocalTime end = LocalTime.parse(rows.getString("end_time"));
+                    if (activity.overlaps(start, end)) {
+                        throw new IllegalArgumentException("Time overlaps with " + start + " to " + end
+                                + " on " + date + ". Choose a different time.");
+                    }
                 }
             }
         }
@@ -340,7 +367,7 @@ public final class DerbyTripDao implements TripDao {
         try (Connection connection = DriverManager.getConnection(url)) {
             connection.setAutoCommit(false);
             try {
-                // Serialize date checks with writes that can affect the trip or its activities.
+                // Serialize date and time checks with the writes they validate.
                 lockTrips(connection);
                 T result = operation.run(connection);
                 connection.commit();

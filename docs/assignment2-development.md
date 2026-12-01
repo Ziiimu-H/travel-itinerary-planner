@@ -8,9 +8,9 @@ Run `mvn clean test` for the JUnit 4 suite. For the legacy console, run `mvn com
 
 ## Adding activities
 
-Select a trip and click **Add activity**. Enter the activity type, title, date, times, cost and details. The Activities table and budget summary update after saving. A time overlap is flagged while retaining the activity, following the console workflow. Derby adds the activities table when an existing trip database is opened.
+Select a trip and click **Add activity**. Enter the activity type, title, date, times, cost and details. The Activities table and budget summary update after saving. If another activity in the same trip and day overlaps the proposed time, the form shows the conflicting time and keeps the entered values for correction. Adjacent time slots are allowed. Derby adds the activities table when an existing trip database is opened.
 
-The Swing verification opened a database from the first milestone, checked that an out-of-range date preserved the form input, saved two overlapping activities, and recovered both activities and the remaining budget in a second process.
+Swing verification checked that rejected dates and overlaps kept the form input. It also verified that a corrected adjacent time saved successfully and that the valid activities and remaining budget were restored in another process.
 
 ## Deleting a trip
 
@@ -26,7 +26,7 @@ Use **Find trips** to search Derby by a destination substring or to find a trip 
 
 Click **Edit trip** to change the selected trip's destination, dates or budget. The form is prefilled. The save is rejected if the new dates overlap another trip or leave an existing activity outside the trip. The form keeps your input and identifies the date that needs attention. Updating a trip preserves its activities.
 
-Select a row and use **Edit activity** to change that activity's date, type, time, cost or details. An edited activity keeps its ID, the budget totals recalculate after saving, and an overlap warning compares the activity with the other activities on the chosen date. The form preserves multiline details.
+Select a row and use **Edit activity** to change that activity's date, type, time, cost or details. An edited activity keeps its ID and the budget totals recalculate after saving. The overlap check excludes the edited activity itself and rejects a save that would overlap another activity on the chosen date. The form preserves multiline details.
 
 ### Derby operations
 
@@ -39,8 +39,9 @@ Select a row and use **Edit activity** to change that activity's date, type, tim
 | Find an activity outside the proposed date range | Edit a trip |
 | Read the updated trip and its activities by ID | Refresh the trip after saving an edit |
 | Read the current trip date range | Validate the activity date during a write |
+| Read the saved activity times for the chosen trip and day | Reject a conflicting new activity or edit within the write transaction |
 
-The six write actions are creating, updating and deleting a trip, and creating, updating and deleting an activity. Changes use prepared statements. Derby serializes the date checks and writes that can change trip or activity dates.
+The six write actions are creating, updating and deleting a trip, and creating, updating and deleting an activity. Changes use prepared statements. Derby serializes the date and activity time checks with the writes they validate.
 
 ## Initial screen design
 
@@ -87,6 +88,7 @@ Cost         [      ]         Details [            ]
 | 2026-12-01 | Codex | Prevent overlapping dates when creating a trip. | Added an inclusive overlap check in the same Derby transaction as the insert. Verified shared-date boundaries, adjacent dates, and concurrent creation from two connections. |
 | 2026-12-01 | Codex | Add a way to delete a cancelled trip. | Added a Swing confirmation and a Derby transaction that removes the trip and its activities. Verified that deletion releases its dates and that a database failure restores the activities. |
 | 2026-12-01 | Codex | Improve the planner against the Assignment 2 scoring rubric. | Added Derby-backed destination and date searches, prefilled editing forms and regression tests. Reviewed the search layout so the Search button stays on the same row in date mode, and made activity details multiline so an edit preserves previously saved notes. |
+| 2026-12-01 | Codex | Block activity creation when the time conflicts with a saved activity. | Added a shared Derby check for creation and editing. Verified rejection from two independent connections, field preservation in Swing, adjacent time slots, and consistent saved rows and budget after restart. |
 
 ## Reproducing the Derby initialization defect
 

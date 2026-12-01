@@ -195,7 +195,7 @@ public class DerbyTripDaoTest {
     }
 
     @Test
-    public void editingAnActivityReportsOnlyOverlapsWithOtherActivities() throws IOException {
+    public void rejectsAnOverlappingEditButAllowsTheOriginalTime() throws IOException {
         TripCatalogService service = new TripCatalogService(newDao());
         LocalDate day = LocalDate.of(2026, 12, 1);
         Trip trip = service.createTrip("Hangzhou", day, day, BigDecimal.TEN);
@@ -204,11 +204,18 @@ public class DerbyTripDaoTest {
         service.addActivity(trip, day, activity(ActivityType.SIGHTSEEING, "Walk", "09:00", "10:00", "0"));
         long activityId = trip.getDays().get(0).getActivities().get(0).getId();
 
-        assertTrue(service.editActivity(trip, activityId, day, train).isEmpty());
-        List<Activity> conflicts = service.editActivity(trip, activityId, day,
-                activity(ActivityType.TRANSPORT, "Train", "08:00", "09:30", "2.50"));
+        service.editActivity(trip, activityId, day, train);
+        IllegalArgumentException conflict = assertThrows(IllegalArgumentException.class,
+                () -> service.editActivity(trip, activityId, day,
+                        activity(ActivityType.TRANSPORT, "Train", "08:00", "09:30", "8.00")));
 
-        assertEquals(List.of("Walk"), conflicts.stream().map(Activity::getTitle).toList());
+        assertTrue(conflict.getMessage().contains("09:00 to 10:00"));
+        assertEquals(new BigDecimal("7.50"), trip.getRemainingBudget());
+        Trip reloaded = service.listTrips().get(0);
+        Activity saved = reloaded.getDays().get(0).getActivities().get(0);
+        assertEquals(activityId, saved.getId());
+        assertEquals(LocalTime.of(9, 0), saved.getEndTime());
+        assertEquals(new BigDecimal("7.50"), reloaded.getRemainingBudget());
     }
 
     @Test
@@ -288,20 +295,51 @@ public class DerbyTripDaoTest {
     }
 
     @Test
-    public void warnsAboutSameDayOverlapWhileAllowingAdjacentActivities() throws IOException {
+    public void rejectsSameDayOverlapWhileAllowingAdjacentActivities() throws IOException {
         TripCatalogService service = new TripCatalogService(newDao());
         LocalDate day = LocalDate.of(2026, 12, 1);
         Trip trip = service.createTrip("Hangzhou", day, day.plusDays(1), BigDecimal.TEN);
         Activity first = activity(ActivityType.SIGHTSEEING, "Walk", "09:00", "10:00", "0");
         Activity adjacent = activity(ActivityType.TRANSPORT, "Train", "10:00", "11:00", "0");
-        Activity overlapping = activity(ActivityType.ACCOMMODATION, "Hotel", "09:45", "10:00", "0");
+        Activity overlapping = activity(ActivityType.ACCOMMODATION, "Hotel", "09:45", "10:00", "3.00");
 
-        assertTrue(service.addActivity(trip, day, first).isEmpty());
-        assertTrue(service.addActivity(trip, day, adjacent).isEmpty());
-        assertTrue(service.addActivity(trip, day.plusDays(1), overlapping).isEmpty());
-        assertEquals(List.of(first.getTitle()), service.addActivity(trip, day, overlapping)
+        service.addActivity(trip, day, first);
+        service.addActivity(trip, day, adjacent);
+        service.addActivity(trip, day.plusDays(1), overlapping);
+        IllegalArgumentException conflict = assertThrows(IllegalArgumentException.class,
+                () -> service.addActivity(trip, day, overlapping));
+
+        assertTrue(conflict.getMessage().contains("09:00 to 10:00"));
+        assertEquals(new BigDecimal("7.00"), trip.getRemainingBudget());
+        Trip reloaded = service.listTrips().get(0);
+        assertEquals(List.of("Walk", "Train"), reloaded.getDays().get(0).getActivities()
                 .stream().map(Activity::getTitle).toList());
-        assertEquals(3, service.listTrips().get(0).getDays().get(0).getActivities().size());
+        assertEquals(new BigDecimal("7.00"), reloaded.getRemainingBudget());
+    }
+
+    @Test
+    public void concurrentActivityCreationCannotSaveBothOverlappingActivities() throws Exception {
+        TripCatalogService first = new TripCatalogService(newDao());
+        TripCatalogService second = new TripCatalogService(new DerbyTripDao(database));
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip trip = first.createTrip("Hangzhou", day, day, BigDecimal.TEN);
+        Trip secondSnapshot = second.listTrips().get(0);
+        Activity walk = activity(ActivityType.SIGHTSEEING, "Walk", "09:00", "10:00", "2.50");
+        Activity train = activity(ActivityType.TRANSPORT, "Train", "09:30", "10:30", "2.50");
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> firstSaved = workers.submit(tryActivityCreation(first, trip, day, walk, start));
+            Future<Boolean> secondSaved = workers.submit(tryActivityCreation(second, secondSnapshot, day, train, start));
+            start.countDown();
+
+            assertTrue(firstSaved.get(10, TimeUnit.SECONDS) != secondSaved.get(10, TimeUnit.SECONDS));
+            Trip reloaded = first.listTrips().get(0);
+            assertEquals(1, reloaded.getDays().get(0).getActivities().size());
+            assertEquals(new BigDecimal("7.50"), reloaded.getRemainingBudget());
+        } finally {
+            workers.shutdownNow();
+        }
     }
 
     @Test
@@ -337,14 +375,27 @@ public class DerbyTripDaoTest {
     }
 
     @Test
-    public void deletingTheSelectedOccurrenceUpdatesBothBudgetFiguresAndPersists() throws IOException {
+    public void deletingTheSelectedOccurrenceUpdatesBothBudgetFiguresAndPersists()
+            throws IOException, SQLException {
         TripCatalogService service = new TripCatalogService(newDao());
         LocalDate day = LocalDate.of(2026, 12, 1);
-        Trip trip = service.createTrip("Hangzhou", day, day, new BigDecimal("100.00"));
+        Trip original = service.createTrip("Hangzhou", day, day, new BigDecimal("100.00"));
         Activity ticket = activity(ActivityType.TRANSPORT, "Train", "08:00", "09:00", "12.75");
-        service.addActivity(trip, day, ticket);
-        service.addActivity(trip, day, ticket);
-        long firstId = trip.getDays().get(0).getActivities().get(0).getId();
+        service.addActivity(original, day, ticket);
+        long firstId = original.getDays().get(0).getActivities().get(0).getId();
+        // An older planner could save the same activity twice.
+        String duplicate = """
+                INSERT INTO trip_activities (trip_id, activity_date, activity_type, title, start_time, end_time,
+                                             cost, details)
+                SELECT trip_id, activity_date, activity_type, title, start_time, end_time, cost, details
+                FROM trip_activities WHERE activity_id = ?
+                """;
+        try (Connection connection = DriverManager.getConnection("jdbc:derby:" + database);
+             PreparedStatement statement = connection.prepareStatement(duplicate)) {
+            statement.setLong(1, firstId);
+            assertEquals(1, statement.executeUpdate());
+        }
+        Trip trip = service.listTrips().get(0);
         long secondId = trip.getDays().get(0).getActivities().get(1).getId();
 
         service.deleteActivity(trip, secondId);
@@ -512,6 +563,20 @@ public class DerbyTripDaoTest {
                 return true;
             } catch (IllegalArgumentException conflict) {
                 assertTrue(conflict.getMessage().contains("overlap with an existing trip"));
+                return false;
+            }
+        };
+    }
+
+    private static Callable<Boolean> tryActivityCreation(TripCatalogService service, Trip trip, LocalDate date,
+                                                         Activity activity, CountDownLatch start) {
+        return () -> {
+            start.await();
+            try {
+                service.addActivity(trip, date, activity);
+                return true;
+            } catch (IllegalArgumentException conflict) {
+                assertTrue(conflict.getMessage().contains("Time overlaps"));
                 return false;
             }
         };

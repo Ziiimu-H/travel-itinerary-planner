@@ -36,7 +36,11 @@ public abstract class Activity implements Serializable {
     }
 
     public boolean overlaps(Activity other) {
-        return startTime.isBefore(other.endTime) && other.startTime.isBefore(endTime);
+        return overlaps(other.startTime, other.endTime);
+    }
+
+    public boolean overlaps(LocalTime otherStart, LocalTime otherEnd) {
+        return startTime.isBefore(otherEnd) && otherStart.isBefore(endTime);
     }
 
     public long getId() { return id; }

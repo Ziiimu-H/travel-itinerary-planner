@@ -52,12 +52,12 @@ public final class Trip implements Serializable {
     }
 
     public void addActivity(LocalDate date, Activity activity) {
-        ensureWithinTrip(date);
+        validateActivityDate(date);
         days.computeIfAbsent(date, ItineraryDay::new).addActivity(activity);
     }
 
     public void removeActivity(LocalDate date, int index) {
-        ensureWithinTrip(date);
+        validateActivityDate(date);
         if (!days.containsKey(date)) {
             throw new IllegalArgumentException("No activities exist on this date");
         }
@@ -69,13 +69,13 @@ public final class Trip implements Serializable {
     }
 
     public List<Activity> findConflicts(LocalDate date, Activity activity) {
-        ensureWithinTrip(date);
+        validateActivityDate(date);
         return days.containsKey(date)
                 ? days.get(date).findConflicts(activity)
                 : Collections.emptyList();
     }
 
-    private void ensureWithinTrip(LocalDate date) {
+    public void validateActivityDate(LocalDate date) {
         if (date == null || date.isBefore(startDate) || date.isAfter(endDate)) {
             throw new IllegalArgumentException("Activity date must be within trip dates");
         }

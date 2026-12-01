@@ -78,29 +78,25 @@ public final class TripCatalogService {
         }
     }
 
-    public List<Activity> addActivity(Trip trip, LocalDate date, Activity activity) throws IOException {
+    public void addActivity(Trip trip, LocalDate date, Activity activity) throws IOException {
         validateActivity(activity);
         synchronized (trip) {
-            List<Activity> conflicts = trip.findConflicts(date, activity);
+            trip.validateActivityDate(date);
             long id = dao.insertActivity(trip.getId(), date, activity);
             trip.addActivity(date, savedActivity(id, activity));
-            return conflicts;
         }
     }
 
-    public List<Activity> editActivity(Trip trip, long activityId, LocalDate date, Activity activity)
+    public void editActivity(Trip trip, long activityId, LocalDate date, Activity activity)
             throws IOException {
         validateActivity(activity);
         synchronized (trip) {
             ActivityLocation original = locateActivity(trip, activityId);
-            List<Activity> conflicts = trip.findConflicts(date, activity).stream()
-                    .filter(conflict -> conflict.getId() != activityId)
-                    .toList();
+            trip.validateActivityDate(date);
             Activity updated = savedActivity(activityId, activity);
             dao.updateActivity(trip.getId(), activityId, date, updated);
             trip.removeActivity(original.date(), original.index());
             trip.addActivity(date, updated);
-            return conflicts;
         }
     }
 

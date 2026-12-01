@@ -182,9 +182,9 @@ public final class TripPlannerFrame extends JFrame {
     private void openActivityCreation() {
         Trip trip = tripList.getSelectedValue();
         if (trip != null) {
-            new ActivityFormDialog(this, service, trip, trip.getStartDate(), null, conflicts -> {
+            new ActivityFormDialog(this, service, trip, trip.getStartDate(), null, () -> {
                 showSelectedTrip();
-                activities.activityAdded(conflicts);
+                activities.activityAdded();
             }).setVisible(true);
         }
     }
@@ -192,10 +192,10 @@ public final class TripPlannerFrame extends JFrame {
     private void openActivityEdit(LocalDate date, Activity activity) {
         Trip trip = tripList.getSelectedValue();
         if (trip != null) {
-            new ActivityFormDialog(this, service, trip, date, activity, conflicts -> {
+            new ActivityFormDialog(this, service, trip, date, activity, () -> {
                 showSelectedTrip();
                 activities.selectActivity(activity.getId());
-                activities.activityEdited(conflicts);
+                activities.activityEdited();
             }).setVisible(true);
         }
     }

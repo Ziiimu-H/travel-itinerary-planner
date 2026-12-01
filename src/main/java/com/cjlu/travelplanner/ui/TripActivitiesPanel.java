@@ -22,14 +22,12 @@ import java.awt.event.MouseEvent;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
-import java.util.List;
 import java.util.Locale;
 import java.util.function.BiConsumer;
 
 final class TripActivitiesPanel extends JPanel {
     private static final Color INK = new Color(0x1E342C);
     private static final Color MUTED = new Color(0x56665E);
-    private static final Color WARNING = new Color(0x9D2921);
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMM uuuu", Locale.ENGLISH);
     private static final int ACTIVITY_COLUMN = 6;
     private final DefaultTableModel rows = new DefaultTableModel(
@@ -109,6 +107,7 @@ final class TripActivitiesPanel extends JPanel {
         content.add(empty, "empty");
         content.add(new JScrollPane(table), "activities");
         add(content, BorderLayout.CENTER);
+        status.setForeground(MUTED);
         add(status, BorderLayout.SOUTH);
     }
 
@@ -160,20 +159,14 @@ final class TripActivitiesPanel extends JPanel {
     }
 
     void activityDeleted() {
-        status.setForeground(MUTED);
         status.setText("Activity deleted.");
     }
 
-    void activityAdded(List<Activity> conflicts) {
-        showSaveStatus("Activity added", conflicts);
+    void activityAdded() {
+        status.setText("Activity added.");
     }
 
-    void activityEdited(List<Activity> conflicts) {
-        showSaveStatus("Activity updated", conflicts);
-    }
-
-    private void showSaveStatus(String message, List<Activity> conflicts) {
-        status.setForeground(conflicts.isEmpty() ? MUTED : WARNING);
-        status.setText(message + (conflicts.isEmpty() ? "." : " with a time conflict."));
+    void activityEdited() {
+        status.setText("Activity updated.");
     }
 }
