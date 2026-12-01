@@ -46,6 +46,16 @@ public final class DerbyTripDao implements TripDao {
                 details CLOB NOT NULL
             )
             """;
+    private static final String TRIP_ROWS = """
+            SELECT t.trip_id, t.destination, t.start_date, t.end_date, t.budget,
+                   a.activity_id, a.activity_date, a.activity_type, a.title, a.start_time, a.end_time,
+                   a.cost, a.details
+            FROM trips t
+            LEFT JOIN trip_activities a ON t.trip_id = a.trip_id
+            """;
+    private static final String TRIP_ORDER = """
+            ORDER BY t.start_date, t.destination, t.trip_id, a.activity_date, a.start_time, a.activity_id
+            """;
     private final String url;
     private final ActivityFactory activityFactory = new ActivityFactory();
 
@@ -58,42 +68,62 @@ public final class DerbyTripDao implements TripDao {
 
     @Override
     public List<Trip> findAll() throws IOException {
-        String sql = """
-                SELECT t.trip_id, t.destination, t.start_date, t.end_date, t.budget,
-                       a.activity_id, a.activity_date, a.activity_type, a.title, a.start_time, a.end_time,
-                       a.cost, a.details
-                FROM trips t
-                LEFT JOIN trip_activities a ON t.trip_id = a.trip_id
-                ORDER BY t.start_date, t.destination, t.trip_id, a.activity_date, a.start_time, a.activity_id
-                """;
-        try (Connection connection = DriverManager.getConnection(url);
-             PreparedStatement statement = connection.prepareStatement(sql);
-             ResultSet rows = statement.executeQuery()) {
-            List<Trip> trips = new ArrayList<>();
-            Trip trip = null;
-            while (rows.next()) {
-                String id = rows.getString("trip_id");
-                if (trip == null || !id.equals(trip.getId())) {
-                    trip = readTrip(rows);
-                    trips.add(trip);
-                }
-                String activityType = rows.getString("activity_type");
-                if (activityType != null) {
-                    Activity activity = activityFactory.restore(
-                            rows.getLong("activity_id"),
-                            ActivityType.valueOf(activityType),
-                            rows.getString("title"),
-                            LocalTime.parse(rows.getString("start_time")),
-                            LocalTime.parse(rows.getString("end_time")),
-                            rows.getBigDecimal("cost"),
-                            rows.getString("details"));
-                    trip.addActivity(LocalDate.parse(rows.getString("activity_date")), activity);
-                }
-            }
-            return trips;
+        return readTrips("", List.of());
+    }
+
+    @Override
+    public List<Trip> searchByDestination(String keyword) throws IOException {
+        return readTrips("WHERE LOCATE(LOWER(CAST(? AS VARCHAR(200))), LOWER(t.destination)) > 0",
+                List.of(keyword));
+    }
+
+    @Override
+    public List<Trip> findTripsOn(LocalDate date) throws IOException {
+        return readTrips("WHERE CAST(? AS DATE) BETWEEN t.start_date AND t.end_date", List.of(date.toString()));
+    }
+
+    private List<Trip> readTrips(String filter, List<String> parameters) throws IOException {
+        try (Connection connection = DriverManager.getConnection(url)) {
+            return readTrips(connection, filter, parameters);
         } catch (SQLException e) {
             throw new IOException("Could not read trips from Derby", e);
         }
+    }
+
+    private List<Trip> readTrips(Connection connection, String filter, List<String> parameters) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(TRIP_ROWS + filter + "\n" + TRIP_ORDER)) {
+            for (int i = 0; i < parameters.size(); i++) {
+                statement.setString(i + 1, parameters.get(i));
+            }
+            try (ResultSet rows = statement.executeQuery()) {
+                return readTripRows(rows);
+            }
+        }
+    }
+
+    private List<Trip> readTripRows(ResultSet rows) throws SQLException {
+        List<Trip> trips = new ArrayList<>();
+        Trip trip = null;
+        while (rows.next()) {
+            String id = rows.getString("trip_id");
+            if (trip == null || !id.equals(trip.getId())) {
+                trip = readTrip(rows);
+                trips.add(trip);
+            }
+            String activityType = rows.getString("activity_type");
+            if (activityType != null) {
+                Activity activity = activityFactory.restore(
+                        rows.getLong("activity_id"),
+                        ActivityType.valueOf(activityType),
+                        rows.getString("title"),
+                        LocalTime.parse(rows.getString("start_time")),
+                        LocalTime.parse(rows.getString("end_time")),
+                        rows.getBigDecimal("cost"),
+                        rows.getString("details"));
+                trip.addActivity(LocalDate.parse(rows.getString("activity_date")), activity);
+            }
+        }
+        return trips;
     }
 
     private static Trip readTrip(ResultSet row) throws SQLException {
@@ -107,122 +137,184 @@ public final class DerbyTripDao implements TripDao {
 
     @Override
     public Optional<Trip> insertOrFindDateConflict(Trip trip) throws IOException {
-        try (Connection connection = DriverManager.getConnection(url)) {
-            connection.setAutoCommit(false);
-            try {
-                // Keep the date check and insert atomic across all connections.
-                lockTrips(connection);
-                Optional<Trip> conflict = findDateConflict(connection, trip);
-                if (conflict.isEmpty()) {
-                    insertTrip(connection, trip);
+        return inTripTransaction("Could not save the trip to Derby", connection -> {
+            Optional<Trip> conflict = findDateConflict(connection, trip, false);
+            if (conflict.isEmpty()) {
+                String sql = """
+                        INSERT INTO trips (destination, start_date, end_date, budget, trip_id)
+                        VALUES (?, CAST(? AS DATE), CAST(? AS DATE), ?, ?)
+                        """;
+                try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                    bindTripFields(statement, trip);
+                    statement.executeUpdate();
                 }
-                connection.commit();
-                return conflict;
-            } catch (SQLException | RuntimeException e) {
-                rollback(connection, e);
-                throw e;
             }
-        } catch (SQLException e) {
-            throw new IOException("Could not save the trip to Derby", e);
-        }
+            return conflict;
+        });
     }
 
-    private static Optional<Trip> findDateConflict(Connection connection, Trip trip) throws SQLException {
+    @Override
+    public Trip updateTrip(Trip trip) throws IOException {
+        return inTripTransaction("Could not update the trip in Derby", connection -> {
+            Optional<Trip> conflict = findDateConflict(connection, trip, true);
+            if (conflict.isPresent()) {
+                Trip existing = conflict.get();
+                throw new IllegalArgumentException("These dates overlap with an existing trip from "
+                        + existing.getStartDate() + " to " + existing.getEndDate() + ".");
+            }
+            rejectActivitiesOutsideTrip(connection, trip);
+
+            String sql = """
+                    UPDATE trips SET destination = ?, start_date = CAST(? AS DATE),
+                                     end_date = CAST(? AS DATE), budget = ?
+                    WHERE trip_id = ?
+                    """;
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                bindTripFields(statement, trip);
+                if (statement.executeUpdate() == 0) {
+                    throw new IllegalArgumentException("This trip no longer exists.");
+                }
+            }
+            return readTrips(connection, "WHERE t.trip_id = ?", List.of(trip.getId())).get(0);
+        });
+    }
+
+    private static Optional<Trip> findDateConflict(Connection connection, Trip trip, boolean editing)
+            throws SQLException {
         String sql = """
                 SELECT trip_id, destination, start_date, end_date, budget
                 FROM trips
                 WHERE start_date <= CAST(? AS DATE) AND end_date >= CAST(? AS DATE)
+                  AND (? = 0 OR trip_id <> ?)
                 ORDER BY start_date, end_date, trip_id
                 FETCH FIRST ROW ONLY
                 """;
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, trip.getEndDate().toString());
             statement.setString(2, trip.getStartDate().toString());
+            statement.setInt(3, editing ? 1 : 0);
+            statement.setString(4, trip.getId());
             try (ResultSet rows = statement.executeQuery()) {
                 return rows.next() ? Optional.of(readTrip(rows)) : Optional.empty();
             }
         }
     }
 
-    private static void insertTrip(Connection connection, Trip trip) throws SQLException {
+    private static void rejectActivitiesOutsideTrip(Connection connection, Trip trip) throws SQLException {
         String sql = """
-                INSERT INTO trips (trip_id, destination, start_date, end_date, budget)
-                VALUES (?, ?, CAST(? AS DATE), CAST(? AS DATE), ?)
+                SELECT activity_date
+                FROM trip_activities
+                WHERE trip_id = ? AND activity_date NOT BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
+                ORDER BY activity_date
+                FETCH FIRST ROW ONLY
                 """;
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, trip.getId());
-            statement.setString(2, trip.getDestination());
-            // ISO text avoids converting a calendar date through the legacy JDBC date API.
-            statement.setString(3, trip.getStartDate().toString());
-            statement.setString(4, trip.getEndDate().toString());
-            statement.setBigDecimal(5, trip.getBudget().setScale(2, RoundingMode.UNNECESSARY));
-            statement.executeUpdate();
+            statement.setString(2, trip.getStartDate().toString());
+            statement.setString(3, trip.getEndDate().toString());
+            try (ResultSet rows = statement.executeQuery()) {
+                if (rows.next()) {
+                    throw new IllegalArgumentException("An activity on " + rows.getString("activity_date")
+                            + " would fall outside these dates. Move or delete that activity first.");
+                }
+            }
         }
+    }
+
+    private static void bindTripFields(PreparedStatement statement, Trip trip) throws SQLException {
+        statement.setString(1, trip.getDestination());
+        // ISO text avoids converting a calendar date through the legacy JDBC date API.
+        statement.setString(2, trip.getStartDate().toString());
+        statement.setString(3, trip.getEndDate().toString());
+        statement.setBigDecimal(4, trip.getBudget().setScale(2, RoundingMode.UNNECESSARY));
+        statement.setString(5, trip.getId());
     }
 
     @Override
     public void deleteTrip(String tripId) throws IOException {
-        try (Connection connection = DriverManager.getConnection(url)) {
-            connection.setAutoCommit(false);
-            try {
-                lockTrips(connection);
-                try (PreparedStatement activities = connection.prepareStatement(
-                             "DELETE FROM trip_activities WHERE trip_id = ?");
-                     PreparedStatement trip = connection.prepareStatement(
-                             "DELETE FROM trips WHERE trip_id = ?")) {
-                    activities.setString(1, tripId);
-                    activities.executeUpdate();
-                    trip.setString(1, tripId);
-                    trip.executeUpdate();
-                }
-                connection.commit();
-            } catch (SQLException | RuntimeException e) {
-                rollback(connection, e);
-                throw e;
+        inTripTransaction("Could not delete the trip from Derby", connection -> {
+            try (PreparedStatement activities = connection.prepareStatement(
+                         "DELETE FROM trip_activities WHERE trip_id = ?");
+                 PreparedStatement trip = connection.prepareStatement("DELETE FROM trips WHERE trip_id = ?")) {
+                activities.setString(1, tripId);
+                activities.executeUpdate();
+                trip.setString(1, tripId);
+                trip.executeUpdate();
             }
-        } catch (SQLException e) {
-            throw new IOException("Could not delete the trip from Derby", e);
-        }
+            return null;
+        });
     }
 
     @Override
     public long insertActivity(String tripId, LocalDate date, Activity activity) throws IOException {
         String sql = """
                 INSERT INTO trip_activities
-                    (trip_id, activity_date, activity_type, title, start_time, end_time, cost, details)
-                VALUES (?, CAST(? AS DATE), ?, ?, ?, ?, ?, ?)
+                    (activity_date, activity_type, title, start_time, end_time, cost, details, trip_id)
+                VALUES (CAST(? AS DATE), ?, ?, ?, ?, ?, ?, ?)
                 """;
-        try (Connection connection = DriverManager.getConnection(url);
-             PreparedStatement statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
-            statement.setString(1, tripId);
-            statement.setString(2, date.toString());
-            statement.setString(3, activity.getType().name());
-            statement.setString(4, activity.getTitle());
-            // ISO text preserves fractional seconds and sorts in chronological order.
-            statement.setString(5, activity.getStartTime().toString());
-            statement.setString(6, activity.getEndTime().toString());
-            statement.setBigDecimal(7, activity.getCost().setScale(2, RoundingMode.UNNECESSARY));
-            statement.setString(8, activity.getDetails());
-
-            connection.setAutoCommit(false);
-            try {
+        return inTripTransaction("Could not save the activity to Derby", connection -> {
+            requireTripDate(connection, tripId, date);
+            try (PreparedStatement statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+                bindActivityFields(statement, date, activity, tripId);
                 statement.executeUpdate();
-                long id;
                 try (ResultSet keys = statement.getGeneratedKeys()) {
                     if (!keys.next()) {
                         throw new SQLException("Derby did not return the activity ID");
                     }
-                    id = keys.getLong(1);
+                    return keys.getLong(1);
                 }
-                connection.commit();
-                return id;
-            } catch (SQLException e) {
-                rollback(connection, e);
-                throw e;
             }
-        } catch (SQLException e) {
-            throw new IOException("Could not save the activity to Derby", e);
+        });
+    }
+
+    @Override
+    public void updateActivity(String tripId, long activityId, LocalDate date, Activity activity) throws IOException {
+        String sql = """
+                UPDATE trip_activities SET activity_date = CAST(? AS DATE), activity_type = ?, title = ?,
+                                           start_time = ?, end_time = ?, cost = ?, details = ?
+                WHERE trip_id = ? AND activity_id = ?
+                """;
+        inTripTransaction("Could not update the activity in Derby", connection -> {
+            requireTripDate(connection, tripId, date);
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                bindActivityFields(statement, date, activity, tripId);
+                statement.setLong(9, activityId);
+                if (statement.executeUpdate() == 0) {
+                    throw new IllegalArgumentException("This activity no longer exists in the selected trip.");
+                }
+            }
+            return null;
+        });
+    }
+
+    private static void requireTripDate(Connection connection, String tripId, LocalDate date) throws SQLException {
+        String sql = "SELECT start_date, end_date FROM trips WHERE trip_id = ?";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, tripId);
+            try (ResultSet rows = statement.executeQuery()) {
+                if (!rows.next()) {
+                    throw new SQLException("This trip no longer exists.");
+                }
+                LocalDate start = LocalDate.parse(rows.getString("start_date"));
+                LocalDate end = LocalDate.parse(rows.getString("end_date"));
+                if (date.isBefore(start) || date.isAfter(end)) {
+                    throw new IllegalArgumentException("Activity date must be within trip dates.");
+                }
+            }
         }
+    }
+
+    private static void bindActivityFields(
+            PreparedStatement statement, LocalDate date, Activity activity, String tripId) throws SQLException {
+        statement.setString(1, date.toString());
+        statement.setString(2, activity.getType().name());
+        statement.setString(3, activity.getTitle());
+        // ISO text preserves fractional seconds and sorts in chronological order.
+        statement.setString(4, activity.getStartTime().toString());
+        statement.setString(5, activity.getEndTime().toString());
+        statement.setBigDecimal(6, activity.getCost().setScale(2, RoundingMode.UNNECESSARY));
+        statement.setString(7, activity.getDetails());
+        statement.setString(8, tripId);
     }
 
     @Override
@@ -242,6 +334,29 @@ public final class DerbyTripDao implements TripDao {
         try (Statement lock = connection.createStatement()) {
             lock.executeUpdate("LOCK TABLE trips IN EXCLUSIVE MODE");
         }
+    }
+
+    private <T> T inTripTransaction(String failureMessage, TripOperation<T> operation) throws IOException {
+        try (Connection connection = DriverManager.getConnection(url)) {
+            connection.setAutoCommit(false);
+            try {
+                // Serialize date checks with writes that can affect the trip or its activities.
+                lockTrips(connection);
+                T result = operation.run(connection);
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                rollback(connection, e);
+                throw e;
+            }
+        } catch (SQLException e) {
+            throw new IOException(failureMessage, e);
+        }
+    }
+
+    @FunctionalInterface
+    private interface TripOperation<T> {
+        T run(Connection connection) throws SQLException;
     }
 
     private static void rollback(Connection connection, Exception cause) {

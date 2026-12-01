@@ -72,6 +72,144 @@ public class DerbyTripDaoTest {
     }
 
     @Test
+    public void searchesSavedDestinationsByLiteralSubstringIgnoringCase() throws IOException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip expected = service.createTrip("North_50% Coast", day, day, BigDecimal.TEN);
+        service.createTrip("NorthA50X Coast", day.plusDays(1), day.plusDays(1), BigDecimal.TEN);
+        service.addActivity(expected, day, activity(ActivityType.TRANSPORT, "Train", "08:00", "09:00", "2.50"));
+
+        List<Trip> matches = service.searchByDestination(" north_50% ");
+
+        assertEquals(List.of(expected.getId()), matches.stream().map(Trip::getId).toList());
+        assertEquals(new BigDecimal("2.50"), matches.get(0).getPlannedCost());
+        assertTrue(service.searchByDestination("no match").isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> service.searchByDestination(" "));
+    }
+
+    @Test
+    public void findsTripsOnBothEndsOfTheDateRange() throws IOException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate start = LocalDate.of(2026, 12, 1);
+        LocalDate end = start.plusDays(2);
+        Trip expected = service.createTrip("Hangzhou", start, end, BigDecimal.TEN);
+        service.createTrip("Shanghai", end.plusDays(1), end.plusDays(1), BigDecimal.TEN);
+
+        assertEquals(expected.getId(), service.findTripsOn(start).get(0).getId());
+        assertEquals(expected.getId(), service.findTripsOn(end).get(0).getId());
+        assertTrue(service.findTripsOn(start.minusDays(1)).isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> service.findTripsOn(LocalDate.of(0, 1, 1)));
+    }
+
+    @Test
+    public void editsATripInPlaceAndKeepsItsActivities() throws IOException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip trip = service.createTrip("Hangzhou", day, day, new BigDecimal("50.00"));
+        service.addActivity(trip, day, activity(ActivityType.TRANSPORT, "Train", "08:00", "09:00", "12.75"));
+
+        Trip edited = service.editTrip(trip, " West Lake ", day, day.plusDays(2), new BigDecimal("75.00"));
+
+        assertEquals(trip.getId(), edited.getId());
+        assertEquals("West Lake", edited.getDestination());
+        assertEquals(new BigDecimal("62.25"), edited.getRemainingBudget());
+        Trip reloaded = new TripCatalogService(new DerbyTripDao(database)).listTrips().get(0);
+        assertEquals(trip.getId(), reloaded.getId());
+        assertEquals(day.plusDays(2), reloaded.getEndDate());
+        assertEquals("Train", reloaded.getDays().get(0).getActivities().get(0).getTitle());
+        assertEquals(new BigDecimal("62.25"), reloaded.getRemainingBudget());
+    }
+
+    @Test
+    public void rejectsAnEditThatWouldLeaveAnActivityOutsideTheTrip() throws IOException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip trip = service.createTrip("Hangzhou", day, day.plusDays(2), BigDecimal.TEN);
+        service.addActivity(trip, day.plusDays(2), activity(ActivityType.SIGHTSEEING, "Walk", "08:00", "09:00", "2.50"));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.editTrip(trip, "New name", day, day.plusDays(1), BigDecimal.ONE));
+
+        assertTrue(error.getMessage().contains(day.plusDays(2).toString()));
+        Trip saved = service.listTrips().get(0);
+        assertEquals("Hangzhou", saved.getDestination());
+        assertEquals(day.plusDays(2), saved.getEndDate());
+        assertEquals(new BigDecimal("7.50"), saved.getRemainingBudget());
+    }
+
+    @Test
+    public void rejectsAnEditOverlappingAnotherTripOnABoundaryDay() throws IOException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip trip = service.createTrip("Hangzhou", day, day.plusDays(1), BigDecimal.TEN);
+        service.createTrip("Shanghai", day.plusDays(2), day.plusDays(3), BigDecimal.TEN);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.editTrip(trip, "Hangzhou", day, day.plusDays(2), BigDecimal.TEN));
+
+        assertEquals(day.plusDays(1), service.listTrips().get(0).getEndDate());
+    }
+
+    @Test
+    public void movesAnActivityAndRecalculatesTheBudgetWithoutChangingItsIdentity() throws IOException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip trip = service.createTrip("Hangzhou", day, day.plusDays(1), new BigDecimal("100.00"));
+        service.addActivity(trip, day, activity(ActivityType.TRANSPORT, "Train", "08:00", "09:00", "12.75"));
+        long activityId = trip.getDays().get(0).getActivities().get(0).getId();
+
+        service.editActivity(trip, activityId, day.plusDays(1),
+                activity(ActivityType.ACCOMMODATION, "Hotel", "08:00", "09:00", "25.50"));
+
+        assertEquals(new BigDecimal("25.50"), trip.getPlannedCost());
+        assertEquals(new BigDecimal("74.50"), trip.getRemainingBudget());
+        Trip reloaded = new TripCatalogService(new DerbyTripDao(database)).listTrips().get(0);
+        assertEquals(1, reloaded.getDays().size());
+        assertEquals(day.plusDays(1), reloaded.getDays().get(0).getDate());
+        Activity edited = reloaded.getDays().get(0).getActivities().get(0);
+        assertEquals(activityId, edited.getId());
+        assertEquals(ActivityType.ACCOMMODATION, edited.getType());
+        assertEquals("Hotel", edited.getTitle());
+    }
+
+    @Test
+    public void editingAnActivityReportsOnlyOverlapsWithOtherActivities() throws IOException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip trip = service.createTrip("Hangzhou", day, day, BigDecimal.TEN);
+        Activity train = activity(ActivityType.TRANSPORT, "Train", "08:00", "09:00", "2.50");
+        service.addActivity(trip, day, train);
+        service.addActivity(trip, day, activity(ActivityType.SIGHTSEEING, "Walk", "09:00", "10:00", "0"));
+        long activityId = trip.getDays().get(0).getActivities().get(0).getId();
+
+        assertTrue(service.editActivity(trip, activityId, day, train).isEmpty());
+        List<Activity> conflicts = service.editActivity(trip, activityId, day,
+                activity(ActivityType.TRANSPORT, "Train", "08:00", "09:30", "2.50"));
+
+        assertEquals(List.of("Walk"), conflicts.stream().map(Activity::getTitle).toList());
+    }
+
+    @Test
+    public void staleTripCannotSaveActivitiesOutsideTheCurrentDates() throws IOException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip trip = service.createTrip("Hangzhou", day, day.plusDays(2), BigDecimal.TEN);
+        Activity train = activity(ActivityType.TRANSPORT, "Train", "08:00", "09:00", "2.50");
+        service.addActivity(trip, day, train);
+        long activityId = trip.getDays().get(0).getActivities().get(0).getId();
+        service.editTrip(trip, "Hangzhou", day, day, BigDecimal.TEN);
+
+        assertThrows(IllegalArgumentException.class, () -> service.addActivity(trip, day.plusDays(2), train));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.editActivity(trip, activityId, day.plusDays(2), train));
+
+        Trip saved = service.listTrips().get(0);
+        assertEquals(day, saved.getDays().get(0).getDate());
+        assertEquals(1, saved.getDays().get(0).getActivities().size());
+        assertEquals(new BigDecimal("2.50"), trip.getPlannedCost());
+    }
+
+    @Test
     public void rejectsADuplicateIdWithoutReplacingTheSavedTrip() throws IOException {
         DerbyTripDao dao = newDao();
         LocalDate day = LocalDate.of(2026, 12, 1);
