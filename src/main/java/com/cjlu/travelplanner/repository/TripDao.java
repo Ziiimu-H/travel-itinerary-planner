@@ -14,6 +14,8 @@ public interface TripDao {
     // A present result identifies the existing trip that prevented the insert.
     Optional<Trip> insertOrFindDateConflict(Trip trip) throws IOException;
 
+    void deleteTrip(String tripId) throws IOException;
+
     long insertActivity(String tripId, LocalDate date, Activity activity) throws IOException;
 
     void deleteActivity(String tripId, long activityId) throws IOException;

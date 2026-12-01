@@ -12,6 +12,10 @@ Select a trip and click **Add activity**. Enter the activity type, title, date, 
 
 The Swing verification opened a database from the first milestone, checked that an out-of-range date preserved the form input, saved two overlapping activities, and recovered both activities and the remaining budget in a second process.
 
+## Deleting a trip
+
+Select a trip in the sidebar and click **Delete trip**. The confirmation shows the destination, dates and number of activities to delete. Confirming removes the itinerary and its activities in one Derby transaction. Its dates can then be used for a new trip.
+
 ## Deleting activities
 
 Select one row and click **Delete activity**. Confirm using the title, date, times and cost shown in the dialog. The list and both budget figures update after the database deletion succeeds. The original trip budget is used to recalculate the remaining amount.
@@ -59,6 +63,7 @@ Cost         [      ]         Details [            ]
 | 2026-11-30 | Codex | Add activities to the selected trip in the existing Swing application. | Added the activity form, itinerary table and Derby storage. Verified schema upgrade, same-day conflict warnings, cost totals and relaunch persistence. |
 | 2026-11-30 | Codex | Delete the selected activity and update planned cost and remaining budget together. | Used Derby activity IDs to target the selected row. Verified duplicate entries, failed deletions, budget updates and persistence across launches. |
 | 2026-12-01 | Codex | Prevent overlapping dates when creating a trip. | Added an inclusive overlap check in the same Derby transaction as the insert. Verified shared-date boundaries, adjacent dates, and concurrent creation from two connections. |
+| 2026-12-01 | Codex | Add a way to delete a cancelled trip. | Added a Swing confirmation and a Derby transaction that removes the trip and its activities. Verified that deletion releases its dates and that a database failure restores the activities. |
 
 ## Reproducing the Derby initialization defect
 

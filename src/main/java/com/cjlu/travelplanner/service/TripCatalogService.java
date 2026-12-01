@@ -44,6 +44,12 @@ public final class TripCatalogService {
         return trip;
     }
 
+    public void deleteTrip(Trip trip) throws IOException {
+        synchronized (trip) {
+            dao.deleteTrip(trip.getId());
+        }
+    }
+
     public List<Activity> addActivity(Trip trip, LocalDate date, Activity activity) throws IOException {
         if (activity.getTitle().length() > MAX_NAME_LENGTH) {
             throw new IllegalArgumentException("Enter an activity title of at most 200 characters.");

@@ -111,9 +111,7 @@ public final class DerbyTripDao implements TripDao {
             connection.setAutoCommit(false);
             try {
                 // Keep the date check and insert atomic across all connections.
-                try (Statement lock = connection.createStatement()) {
-                    lock.executeUpdate("LOCK TABLE trips IN EXCLUSIVE MODE");
-                }
+                lockTrips(connection);
                 Optional<Trip> conflict = findDateConflict(connection, trip);
                 if (conflict.isEmpty()) {
                     insertTrip(connection, trip);
@@ -159,6 +157,31 @@ public final class DerbyTripDao implements TripDao {
             statement.setString(4, trip.getEndDate().toString());
             statement.setBigDecimal(5, trip.getBudget().setScale(2, RoundingMode.UNNECESSARY));
             statement.executeUpdate();
+        }
+    }
+
+    @Override
+    public void deleteTrip(String tripId) throws IOException {
+        try (Connection connection = DriverManager.getConnection(url)) {
+            connection.setAutoCommit(false);
+            try {
+                lockTrips(connection);
+                try (PreparedStatement activities = connection.prepareStatement(
+                             "DELETE FROM trip_activities WHERE trip_id = ?");
+                     PreparedStatement trip = connection.prepareStatement(
+                             "DELETE FROM trips WHERE trip_id = ?")) {
+                    activities.setString(1, tripId);
+                    activities.executeUpdate();
+                    trip.setString(1, tripId);
+                    trip.executeUpdate();
+                }
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                rollback(connection, e);
+                throw e;
+            }
+        } catch (SQLException e) {
+            throw new IOException("Could not delete the trip from Derby", e);
         }
     }
 
@@ -212,6 +235,12 @@ public final class DerbyTripDao implements TripDao {
             statement.executeUpdate();
         } catch (SQLException e) {
             throw new IOException("Could not delete the activity from Derby", e);
+        }
+    }
+
+    private static void lockTrips(Connection connection) throws SQLException {
+        try (Statement lock = connection.createStatement()) {
+            lock.executeUpdate("LOCK TABLE trips IN EXCLUSIVE MODE");
         }
     }
 

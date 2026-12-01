@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.LocalDate;
@@ -290,6 +291,56 @@ public class DerbyTripDaoTest {
         } finally {
             workers.shutdownNow();
         }
+    }
+
+    @Test
+    public void deletesOnlyTheSelectedTripAndReleasesItsDates() throws IOException, SQLException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip cancelled = service.createTrip("Hangzhou", day, day.plusDays(1), new BigDecimal("100.00"));
+        Trip retained = service.createTrip("Shanghai", day.plusDays(2), day.plusDays(2), BigDecimal.TEN);
+        Activity train = activity(ActivityType.TRANSPORT, "Train", "08:00", "09:00", "2.50");
+        service.addActivity(cancelled, day, train);
+        service.addActivity(cancelled, day.plusDays(1), train);
+        service.addActivity(retained, day.plusDays(2), train);
+
+        service.deleteTrip(cancelled);
+
+        TripCatalogService reopened = new TripCatalogService(new DerbyTripDao(database));
+        assertEquals(List.of(retained.getId()), reopened.listTrips().stream().map(Trip::getId).toList());
+        assertEquals(new BigDecimal("2.50"), reopened.listTrips().get(0).getPlannedCost());
+        try (Connection connection = DriverManager.getConnection("jdbc:derby:" + database);
+             Statement statement = connection.createStatement();
+             var rows = statement.executeQuery("SELECT COUNT(*) FROM trip_activities")) {
+            assertTrue(rows.next());
+            assertEquals(1, rows.getInt(1));
+        }
+        Trip replacement = reopened.createTrip("Wuzhen", day, day.plusDays(1), BigDecimal.TEN);
+        assertTrue(replacement.getDays().isEmpty());
+    }
+
+    @Test
+    public void restoresActivitiesIfTheTripDeletionCannotComplete() throws IOException, SQLException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip trip = service.createTrip("Hangzhou", day, day, new BigDecimal("10.00"));
+        service.addActivity(trip, day, activity(ActivityType.SIGHTSEEING, "Walk", "08:00", "09:00", "2.50"));
+        try (Connection connection = DriverManager.getConnection("jdbc:derby:" + database);
+             Statement statement = connection.createStatement()) {
+            statement.executeUpdate("CREATE TABLE trip_deletion_blockers "
+                    + "(trip_id VARCHAR(36) NOT NULL REFERENCES trips (trip_id))");
+            try (PreparedStatement insert = connection.prepareStatement("INSERT INTO trip_deletion_blockers VALUES (?)")) {
+                insert.setString(1, trip.getId());
+                insert.executeUpdate();
+            }
+        }
+
+        assertThrows(IOException.class, () -> service.deleteTrip(trip));
+
+        Trip restored = service.listTrips().get(0);
+        assertEquals(trip.getId(), restored.getId());
+        assertEquals(new BigDecimal("2.50"), restored.getPlannedCost());
+        assertEquals(new BigDecimal("7.50"), restored.getRemainingBudget());
     }
 
     private static Callable<Boolean> tryTripCreation(
