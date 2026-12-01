@@ -173,6 +173,28 @@ public class DerbyTripDaoTest {
     }
 
     @Test
+    public void editedActivityReloadsWithAllFieldsAndTheSameDateStructure() throws IOException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip trip = service.createTrip("Hangzhou", day, day.plusDays(2), new BigDecimal("500.00"));
+        service.addActivity(trip, day, activity(ActivityType.SIGHTSEEING, "West Lake", "09:00", "10:30", "42.25"));
+        long activityId = trip.getDays().get(0).getActivities().get(0).getId();
+        Activity edited = activity(
+                ActivityType.ACCOMMODATION,
+                "Boutique hotel",
+                "18:15:00.123456789",
+                "19:45",
+                "188.88",
+                "Lobby desk\nLate check-in confirmed");
+
+        service.editActivity(trip, activityId, day.plusDays(2), edited);
+
+        assertEditedActivity(trip, day.plusDays(2), activityId);
+        Trip reloaded = new TripCatalogService(new DerbyTripDao(database)).listTrips().get(0);
+        assertEditedActivity(reloaded, day.plusDays(2), activityId);
+    }
+
+    @Test
     public void editingAnActivityReportsOnlyOverlapsWithOtherActivities() throws IOException {
         TripCatalogService service = new TripCatalogService(newDao());
         LocalDate day = LocalDate.of(2026, 12, 1);
@@ -496,8 +518,28 @@ public class DerbyTripDaoTest {
     }
 
     private static Activity activity(ActivityType type, String title, String start, String end, String cost) {
+        return activity(type, title, start, end, cost, "Gate A, bring the booking");
+    }
+
+    private static Activity activity(
+            ActivityType type, String title, String start, String end, String cost, String details) {
         return new ActivityFactory().create(type, title, LocalTime.parse(start), LocalTime.parse(end),
-                new BigDecimal(cost), "Gate A, bring the booking");
+                new BigDecimal(cost), details);
+    }
+
+    private static void assertEditedActivity(Trip trip, LocalDate date, long activityId) {
+        assertEquals(1, trip.getDays().size());
+        assertEquals(date, trip.getDays().get(0).getDate());
+        Activity activity = trip.getDays().get(0).getActivities().get(0);
+        assertEquals(activityId, activity.getId());
+        assertEquals(ActivityType.ACCOMMODATION, activity.getType());
+        assertEquals("Boutique hotel", activity.getTitle());
+        assertEquals(LocalTime.parse("18:15:00.123456789"), activity.getStartTime());
+        assertEquals(LocalTime.parse("19:45"), activity.getEndTime());
+        assertEquals(new BigDecimal("188.88"), activity.getCost());
+        assertEquals("Lobby desk\nLate check-in confirmed", activity.getDetails());
+        assertEquals(new BigDecimal("188.88"), trip.getPlannedCost());
+        assertEquals(new BigDecimal("311.12"), trip.getRemainingBudget());
     }
 
     private DerbyTripDao newDao() throws IOException {

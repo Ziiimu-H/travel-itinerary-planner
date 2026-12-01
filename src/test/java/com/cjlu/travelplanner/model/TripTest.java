@@ -18,14 +18,14 @@ public class TripTest {
         trip.addActivity(date, activity("Temple", "09:00", "11:00", "100"));
         assertEquals(1, trip.findConflicts(date, activity("Train", "10:00", "12:00", "30")).size());
     }
-    @Test public void removeActivityRemovesTheSelectedActivity() {
+    @Test public void removeLastActivityAlsoRemovesTheEmptyDay() {
         Trip trip = new Trip("Kyoto", LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 3), new BigDecimal("500"));
         LocalDate date = LocalDate.of(2026, 10, 1);
         trip.addActivity(date, activity("Temple", "09:00", "11:00", "100"));
 
         trip.removeActivity(date, 0);
 
-        assertTrue(trip.getDays().get(0).getActivities().isEmpty());
+        assertTrue(trip.getDays().isEmpty());
     }
     private Activity activity(String title, String start, String end, String cost) {
         return new SightseeingActivity(title, LocalTime.parse(start), LocalTime.parse(end), new BigDecimal(cost), "test");

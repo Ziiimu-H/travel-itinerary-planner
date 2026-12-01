@@ -61,7 +61,11 @@ public final class Trip implements Serializable {
         if (!days.containsKey(date)) {
             throw new IllegalArgumentException("No activities exist on this date");
         }
-        days.get(date).removeActivity(index);
+        ItineraryDay day = days.get(date);
+        day.removeActivity(index);
+        if (day.getActivities().isEmpty()) {
+            days.remove(date);
+        }
     }
 
     public List<Activity> findConflicts(LocalDate date, Activity activity) {
