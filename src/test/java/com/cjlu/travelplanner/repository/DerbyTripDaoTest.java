@@ -554,6 +554,28 @@ public class DerbyTripDaoTest {
         assertEquals(new BigDecimal("7.50"), restored.getRemainingBudget());
     }
 
+    @Test
+    public void rejectsWhitespaceOnlyFieldsWithoutInsertingRows() throws IOException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.createTrip("\u3000", day, day, BigDecimal.TEN));
+        assertTrue(service.listTrips().isEmpty());
+
+        Trip trip = service.createTrip("Hangzhou", day, day, BigDecimal.TEN);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.addActivity(trip, day, activity(ActivityType.SIGHTSEEING,
+                        "\u3000", "09:00", "10:00", "2.50")));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.addActivity(trip, day, activity(ActivityType.SIGHTSEEING,
+                        "Walk", "09:00", "10:00", "2.50", "\u3000")));
+
+        assertTrue(trip.getDays().isEmpty());
+        Trip reloaded = new TripCatalogService(new DerbyTripDao(database)).listTrips().get(0);
+        assertTrue(reloaded.getDays().isEmpty());
+    }
+
     private static Callable<Boolean> tryTripCreation(
             TripCatalogService service, LocalDate startDay, CountDownLatch start) {
         return () -> {

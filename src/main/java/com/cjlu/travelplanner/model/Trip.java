@@ -32,7 +32,7 @@ public final class Trip implements Serializable {
     }
 
     private Trip(String id, String destination, LocalDate startDate, LocalDate endDate, BigDecimal budget) {
-        if (destination == null || destination.trim().isEmpty()) {
+        if (destination == null || destination.isBlank()) {
             throw new IllegalArgumentException("Destination is required");
         }
         if (startDate == null || endDate == null) {
@@ -45,7 +45,7 @@ public final class Trip implements Serializable {
             throw new IllegalArgumentException("Budget cannot be negative");
         }
         this.id = Objects.requireNonNull(id);
-        this.destination = destination.trim();
+        this.destination = destination.strip();
         this.startDate = startDate;
         this.endDate = endDate;
         this.budget = budget;

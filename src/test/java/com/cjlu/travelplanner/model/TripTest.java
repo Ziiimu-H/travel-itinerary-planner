@@ -27,6 +27,15 @@ public class TripTest {
 
         assertTrue(trip.getDays().isEmpty());
     }
+
+    @Test public void rejectsWhitespaceOnlyDestination() {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new Trip("\u3000", LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 3),
+                        new BigDecimal("500")));
+
+        assertEquals("Destination is required", error.getMessage());
+    }
+
     private Activity activity(String title, String start, String end, String cost) {
         return new SightseeingActivity(title, LocalTime.parse(start), LocalTime.parse(end), new BigDecimal(cost), "test");
     }

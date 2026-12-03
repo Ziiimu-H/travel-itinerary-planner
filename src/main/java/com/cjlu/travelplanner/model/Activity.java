@@ -31,8 +31,8 @@ public abstract class Activity implements Serializable {
     }
 
     private static String requireText(String value, String label) {
-        if (value == null || value.trim().isEmpty()) throw new IllegalArgumentException(label + " is required");
-        return value.trim();
+        if (value == null || value.isBlank()) throw new IllegalArgumentException(label + " is required");
+        return value.strip();
     }
 
     public boolean overlaps(Activity other) {
