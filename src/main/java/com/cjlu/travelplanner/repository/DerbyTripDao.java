@@ -115,11 +115,11 @@ public final class DerbyTripDao implements TripDao {
                 Activity activity = activityFactory.restore(
                         rows.getLong("activity_id"),
                         ActivityType.valueOf(activityType),
-                        rows.getString("title"),
+                        legacyText(rows.getString("title"), "[Missing title]"),
                         LocalTime.parse(rows.getString("start_time")),
                         LocalTime.parse(rows.getString("end_time")),
                         rows.getBigDecimal("cost"),
-                        rows.getString("details"));
+                        legacyText(rows.getString("details"), "[Missing details]"));
                 trip.addActivity(LocalDate.parse(rows.getString("activity_date")), activity);
             }
         }
@@ -129,10 +129,15 @@ public final class DerbyTripDao implements TripDao {
     private static Trip readTrip(ResultSet row) throws SQLException {
         return Trip.restore(
                 row.getString("trip_id"),
-                row.getString("destination"),
+                legacyText(row.getString("destination"), "[Missing destination]"),
                 LocalDate.parse(row.getString("start_date")),
                 LocalDate.parse(row.getString("end_date")),
                 row.getBigDecimal("budget"));
+    }
+
+    private static String legacyText(String stored, String placeholder) {
+        // Older versions could save whitespace-only text. Keep these rows editable without rewriting them on read.
+        return stored.isBlank() ? placeholder : stored;
     }
 
     @Override

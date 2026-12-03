@@ -576,6 +576,53 @@ public class DerbyTripDaoTest {
         assertTrue(reloaded.getDays().isEmpty());
     }
 
+    @Test
+    public void reopensLegacyTripsWithBlankFieldsAndAllowsCorrection() throws IOException, SQLException {
+        TripCatalogService service = new TripCatalogService(newDao());
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        Trip original = service.createTrip("Hangzhou", day, day, new BigDecimal("100.00"));
+        service.addActivity(original, day, activity(ActivityType.SIGHTSEEING, "Walk", "09:00", "10:00", "7.50"));
+        long activityId = original.getDays().get(0).getActivities().get(0).getId();
+
+        // The old validator accepted a full-width space in every required text field.
+        try (Connection connection = DriverManager.getConnection("jdbc:derby:" + database);
+             PreparedStatement trip = connection.prepareStatement("UPDATE trips SET destination = ? WHERE trip_id = ?");
+             PreparedStatement activity = connection.prepareStatement(
+                     "UPDATE trip_activities SET title = ?, details = ? WHERE activity_id = ?")) {
+            trip.setString(1, "\u3000");
+            trip.setString(2, original.getId());
+            assertEquals(1, trip.executeUpdate());
+            activity.setString(1, "\u3000");
+            activity.setString(2, "\u3000");
+            activity.setLong(3, activityId);
+            assertEquals(1, activity.executeUpdate());
+        }
+
+        TripCatalogService reopened = new TripCatalogService(new DerbyTripDao(database));
+        Trip loaded = reopened.listTrips().get(0);
+        Activity loadedActivity = loaded.getDays().get(0).getActivities().get(0);
+        assertEquals(original.getId(), loaded.getId());
+        assertEquals("[Missing destination]", loaded.getDestination());
+        assertEquals(day, loaded.getDays().get(0).getDate());
+        assertEquals(activityId, loadedActivity.getId());
+        assertEquals("[Missing title]", loadedActivity.getTitle());
+        assertEquals("[Missing details]", loadedActivity.getDetails());
+        assertEquals(new BigDecimal("92.50"), loaded.getRemainingBudget());
+        assertThrows(IllegalArgumentException.class,
+                () -> reopened.createTrip("\u3000", day.plusDays(1), day.plusDays(1), BigDecimal.TEN));
+
+        Trip edited = reopened.editTrip(loaded, "Hangzhou", day, day, loaded.getBudget());
+        reopened.editActivity(edited, activityId, day,
+                activity(ActivityType.SIGHTSEEING, "West Lake Walk", "09:00", "10:00", "7.50", "Meet at the gate"));
+        Trip corrected = new TripCatalogService(new DerbyTripDao(database)).searchByDestination("Hangzhou").get(0);
+        Activity correctedActivity = corrected.getDays().get(0).getActivities().get(0);
+        assertEquals(original.getId(), corrected.getId());
+        assertEquals(activityId, correctedActivity.getId());
+        assertEquals("West Lake Walk", correctedActivity.getTitle());
+        assertEquals("Meet at the gate", correctedActivity.getDetails());
+        assertEquals(new BigDecimal("92.50"), corrected.getRemainingBudget());
+    }
+
     private static Callable<Boolean> tryTripCreation(
             TripCatalogService service, LocalDate startDay, CountDownLatch start) {
         return () -> {
